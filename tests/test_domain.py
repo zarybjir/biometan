@@ -176,3 +176,21 @@ def test_unlinked_checkbox(tmp_path):
     with zipfile.ZipFile(out) as z:
         assert 'checked="Checked"' in z.read("xl/ctrlProps/ctrlProp3.xml").decode()
         assert "<x:Checked>1</x:Checked>" in z.read("xl/drawings/vmlDrawing1.vml").decode()
+
+
+def test_tolerant_loading(tmp_path):
+    path = build(tmp_path / "register.xlsx")
+    wb = openpyxl.load_workbook(path)
+    wb["PoS"].title = "pos "
+    wb["Tranches"]["H1"] = "quantity hhv  [MWh]"
+    wb["Contracts"].insert_rows(1)  # header moved to row 2
+    wb["Contracts"]["A1"] = "Register of contracts"
+    wb.save(path)
+    db = Database(f'  "{path}" ').load()
+    assert db.contracts.header_row == 2 and len(db.contracts.rows) == 2
+    assert db.tranches.rows[0][T.QUANTITY] == 1000.0
+    db.contracts.rows[0]["Comment"] = "x"
+    db.save()
+    again = openpyxl.load_workbook(path)
+    assert again["Contracts"]["A1"].value == "Register of contracts"
+    assert Database(path).load().contracts.rows[0]["Comment"] == "x"

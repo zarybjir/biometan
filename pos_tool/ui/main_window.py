@@ -42,6 +42,16 @@ class MainWindow(QMainWindow):
         if state.db is None:
             self.tabs.setCurrentWidget(self.settings_tab)
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not getattr(self, "_shown", False):
+            self._shown = True
+            if self.state.db is None and self.state.settings.get("database_path"):
+                from PySide6.QtCore import QTimer
+                from PySide6.QtWidgets import QMessageBox
+                QTimer.singleShot(0, lambda: QMessageBox.warning(
+                    self, "Database not loaded", self.state.load_error or "Unknown error."))
+
     def set_theme(self, name: str) -> None:
         apply_theme(QApplication.instance(), name)
 

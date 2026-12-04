@@ -3,16 +3,22 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
     QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
+from PySide6.QtCore import Signal
+
+from ..store import clean_path
 from .state import AppState
 from .widgets import button
 
 
 class PathField(QWidget):
+    picked = Signal(str)
+
     def __init__(self, mode: str, file_filter: str = "", parent=None):
         super().__init__(parent)
         self.mode = mode
@@ -33,9 +39,10 @@ class PathField(QWidget):
             path, _ = QFileDialog.getOpenFileName(self, "Select file", start, self.file_filter)
         if path:
             self.edit.setText(path)
+            self.picked.emit(path)
 
     def text(self) -> str:
-        return self.edit.text().strip()
+        return clean_path(self.edit.text())
 
     def setText(self, text: str) -> None:
         self.edit.setText(text or "")
@@ -66,6 +73,16 @@ class SettingsTab(QWidget):
         self.keep = QSpinBox()
         self.keep.setRange(0, 1000)
         f.addRow("Database (Biomethane Register):", self.database)
+        self.db_status = QLabel()
+        self.db_status.setWordWrap(True)
+        self.db_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        f.addRow("", self.db_status)
+        load_db = button("Load database")
+        load_db.setToolTip("Save the path and load the database now")
+        f.addRow("", load_db)
+        load_db.clicked.connect(self.load_database)
+        self.database.picked.connect(lambda *_: self.load_database())
+        self.database.edit.returnPressed.connect(self.load_database)
         f.addRow("PoS template:", self.template)
         f.addRow("Output folder for certificates:", self.output)
         f.addRow("Backup folder:", self.backup)
@@ -211,8 +228,34 @@ class SettingsTab(QWidget):
         self.settings_file.setText(str(s.path))
         self.update_status()
 
+    def load_database(self) -> None:
+        """Store the database path and load it immediately."""
+        path = self.database.text()
+        self.database.setText(path)
+        self.state.settings["database_path"] = path
+        try:
+            self.state.settings.save()
+        except OSError as exc:
+            QMessageBox.critical(self, "Settings", f"Settings could not be saved: {exc}")
+        if self.state.reload():
+            db = self.state.db
+            QMessageBox.information(
+                self, "Database loaded",
+                f"{db.path}\n\nContracts: {len(db.contracts.rows)} rows\n"
+                f"Tranches: {len(db.tranches.rows)} rows\nPoS: {len(db.pos.rows)} rows")
+        else:
+            QMessageBox.warning(self, "Database not loaded", self.state.load_error or "Unknown error.")
+
     def update_status(self) -> None:
         state = self.state
+        if state.db is not None:
+            db = state.db
+            self.db_status.setText(f"Loaded: contracts {len(db.contracts.rows)}, tranches "
+                                   f"{len(db.tranches.rows)}, PoS lines {len(db.pos.rows)}.")
+            self.db_status.setStyleSheet("")
+        else:
+            self.db_status.setText(f"Not loaded: {state.load_error}")
+            self.db_status.setStyleSheet("color: #c0392b;")
         if state.parties_error:
             self.cp_status.setText(f"Not loaded: {state.parties_error}")
         elif len(state.parties):

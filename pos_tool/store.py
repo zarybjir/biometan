@@ -53,6 +53,21 @@ def coerce(kind: str, value):
     return to_text(value)
 
 
+def clean_path(path) -> str:
+    """Strip whitespace and quotes (Windows 'Copy as path' adds them)."""
+    return str(path).strip().strip('"').strip("'").strip()
+
+
+def _match_sheet(name: str, available: list[str], file_name: str) -> str:
+    if name in available:
+        return name
+    for candidate in available:
+        if candidate.strip().casefold() == name.casefold():
+            return candidate
+    raise StoreError(f"Sheet '{name}' not found in {file_name}. "
+                     f"Sheets in the file: {', '.join(available)}")
+
+
 def column_letter(index: int) -> str:
     """1-based column index -> Excel letter."""
     letters = ""
@@ -67,6 +82,7 @@ class Sheet:
         self.definition = definition
         self.headers = headers
         self.rows = rows
+        self.header_row = 1  # Excel row number of the header
 
     @property
     def name(self) -> str:
@@ -96,18 +112,42 @@ def _clean_header(value, index: int) -> str:
     return text if text else f"_col{index}"
 
 
+def _header_key(value) -> str:
+    """Comparison key for headers: case, spaces, '_' and '-' ignored."""
+    text = (to_text(value) or "").casefold()
+    return "".join(ch for ch in text if ch.isalnum() or ch in "[]/()")
+
+
+def _find_header_row(definition: SheetDef, matrix: list[list]) -> int:
+    wanted = {_header_key(c) for c in definition.required}
+    best, best_hits = 0, -1
+    for index, row in enumerate(matrix[:15]):
+        hits = len(wanted & {_header_key(v) for v in row if not is_blank(v)})
+        if hits > best_hits:
+            best, best_hits = index, hits
+    return best
+
+
 def _rows_from_matrix(definition: SheetDef, matrix: list[list]) -> Sheet:
     if not matrix:
         raise StoreError(f"Sheet '{definition.name}' is empty (missing header row).")
-    header_row = matrix[0]
+    header_index = _find_header_row(definition, matrix)
+    header_row = matrix[header_index]
     last = max((i for i, v in enumerate(header_row) if not is_blank(v)), default=-1)
     headers = [_clean_header(header_row[i], i + 1) for i in range(last + 1)]
+    # Map headers that differ only in case/spacing to the names used by the tool
+    known = {_header_key(name): name for name in
+             list(definition.required) + list(definition.types) + list(definition.formulas)
+             + list(definition.read_only) + list(definition.key_columns)}
+    headers = [known.get(_header_key(h), h) if not h.startswith("_col") else h for h in headers]
     missing = [col for col in definition.required if col not in headers]
     if missing:
+        found = ", ".join(h for h in headers if not h.startswith("_col"))
         raise StoreError(
-            f"Sheet '{definition.name}' is missing columns: {', '.join(missing)}")
+            f"Sheet '{definition.name}' is missing columns: {', '.join(missing)}.\n"
+            f"Header row {header_index + 1} contains: {found}")
     rows = []
-    for raw in matrix[1:]:
+    for raw in matrix[header_index + 1:]:
         values = list(raw) + [None] * (len(headers) - len(raw))
         if all(is_blank(values[i]) for i in range(len(headers))
                if headers[i] not in definition.read_only):
@@ -115,6 +155,7 @@ def _rows_from_matrix(definition: SheetDef, matrix: list[list]) -> Sheet:
         row = {h: coerce(definition.type_of(h), values[i]) for i, h in enumerate(headers)}
         rows.append(row)
     sheet = Sheet(definition, headers, rows)
+    sheet.header_row = header_index + 1
     _recompute(sheet)
     return sheet
 
@@ -134,14 +175,20 @@ def recompute(sheet: Sheet) -> None:
 
 class Database:
     def __init__(self, path: str | os.PathLike):
-        self.path = Path(path)
+        self.path = Path(clean_path(path))
         self.sheets: dict[str, Sheet] = {}
         self.loaded_mtime: float | None = None
 
     # ------------------------------------------------------------------ load
     def load(self) -> "Database":
+        text = str(self.path)
+        if text.lower().startswith(("http:", "https:")) or "sharepoint" in text.lower():
+            raise StoreError("The database path is a web link. Use the path of the file on disk "
+                             "(e.g. a synchronised OneDrive/SharePoint folder or a network drive).")
         if not self.path.exists():
             raise StoreError(f"Database file not found: {self.path}")
+        if self.path.name.startswith("~$"):
+            raise StoreError(f"'{self.path.name}' is an Excel lock file, select the database itself.")
         suffix = self.path.suffix.lower()
         if suffix == ".xlsb":
             matrices = self._read_xlsb()
@@ -159,9 +206,8 @@ class Database:
         try:
             out = {}
             for name in schema.SHEETS:
-                if name not in workbook.sheetnames:
-                    raise StoreError(f"Sheet '{name}' not found in {self.path.name}")
-                out[name] = [list(r) for r in workbook[name].iter_rows(values_only=True)]
+                actual = _match_sheet(name, workbook.sheetnames, self.path.name)
+                out[name] = [list(r) for r in workbook[actual].iter_rows(values_only=True)]
             return out
         finally:
             workbook.close()
@@ -174,10 +220,9 @@ class Database:
         out = {}
         with open_workbook(str(self.path)) as workbook:
             for name in schema.SHEETS:
-                if name not in workbook.sheets:
-                    raise StoreError(f"Sheet '{name}' not found in {self.path.name}")
+                actual = _match_sheet(name, workbook.sheets, self.path.name)
                 matrix = []
-                with workbook.get_sheet(name) as sheet:
+                with workbook.get_sheet(actual) as sheet:
                     for row in sheet.rows():
                         values = [None] * (max((c.c for c in row), default=-1) + 1)
                         for cell in row:
@@ -239,7 +284,7 @@ class Database:
         definition = sheet.definition
         letters = {h: column_letter(i + 1) for i, h in enumerate(sheet.headers)}
         for offset, row in enumerate(sheet.rows):
-            excel_row = offset + 2
+            excel_row = offset + sheet.header_row + 1
             for col_index, header in enumerate(sheet.headers):
                 if header in definition.read_only or header.startswith("_col"):
                     continue
@@ -258,18 +303,19 @@ class Database:
         keep_vba = self.path.suffix.lower() == ".xlsm"
         workbook = openpyxl.load_workbook(self.path, keep_vba=keep_vba)
         for name, sheet in self.sheets.items():
-            ws = workbook[name]
+            ws = workbook[_match_sheet(name, workbook.sheetnames, self.path.name)]
             old_max = ws.max_row
             writable = [i + 1 for i, h in enumerate(sheet.headers)
                         if h not in sheet.definition.read_only and not h.startswith("_col")]
             for excel_row, excel_col, value in self._cell_plan(sheet):
                 cell = ws.cell(row=excel_row, column=excel_col)
                 cell.value = value
-                if excel_row > 2 and not cell.has_style:
-                    template = ws.cell(row=2, column=excel_col)
+                first = sheet.header_row + 1
+                if excel_row > first and not cell.has_style:
+                    template = ws.cell(row=first, column=excel_col)
                     if template.has_style:
                         cell._style = copy(template._style)
-            for excel_row in range(len(sheet.rows) + 2, old_max + 1):
+            for excel_row in range(len(sheet.rows) + sheet.header_row + 1, old_max + 1):
                 for col in writable:
                     ws.cell(row=excel_row, column=col).value = None
         tmp = self.path.with_name(f"~tmp_{self.path.name}")
@@ -287,8 +333,9 @@ class Database:
         app.display_alerts = False
         try:
             book = app.books.open(str(self.path))
+            names = [sh.name for sh in book.sheets]
             for name, sheet in self.sheets.items():
-                ws = book.sheets[name]
+                ws = book.sheets[_match_sheet(name, names, self.path.name)]
                 last_used = ws.used_range.last_cell.row
                 cells: dict[tuple[int, int], object] = {}
                 for excel_row, excel_col, value in self._cell_plan(sheet):
@@ -296,11 +343,12 @@ class Database:
                 writable = sorted({c for _, c in cells} or
                                   {i + 1 for i, h in enumerate(sheet.headers)
                                    if h not in sheet.definition.read_only})
-                last_row = max(len(sheet.rows) + 1, last_used)
+                first = sheet.header_row + 1
+                last_row = max(len(sheet.rows) + sheet.header_row, last_used)
                 for col in writable:
-                    column_values = [[cells.get((r, col))] for r in range(2, last_row + 1)]
+                    column_values = [[cells.get((r, col))] for r in range(first, last_row + 1)]
                     if column_values:
-                        ws.range((2, col), (last_row, col)).value = column_values
+                        ws.range((first, col), (last_row, col)).value = column_values
             book.save()
             book.close()
         finally:
