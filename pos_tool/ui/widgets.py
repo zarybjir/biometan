@@ -1,0 +1,445 @@
+"""Reusable widgets: filterable sheet table with a side editor."""
+from __future__ import annotations
+
+from datetime import datetime
+
+from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtWidgets import (
+    QAbstractItemView, QComboBox, QDateEdit, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel,
+    QLineEdit, QMessageBox, QPushButton, QScrollArea, QSplitter, QTableView, QVBoxLayout, QWidget,
+)
+
+from .. import schema
+from ..store import Sheet, coerce
+from ..util import is_blank, norm_key
+from .models import FilterProxy, SheetModel, display
+from .state import AppState
+
+
+def button(text: str, primary: bool = False, tooltip: str | None = None) -> QPushButton:
+    widget = QPushButton(text)
+    if primary:
+        widget.setProperty("primary", True)
+    if tooltip:
+        widget.setToolTip(tooltip)
+    return widget
+
+
+def month_edit(value: datetime | None = None) -> QDateEdit:
+    edit = QDateEdit()
+    edit.setDisplayFormat("MM/yyyy")
+    edit.setCalendarPopup(True)
+    moment = value or datetime.today()
+    edit.setDate(QDate(moment.year, moment.month, 1))
+    return edit
+
+
+def date_edit(value: datetime | None = None) -> QDateEdit:
+    edit = QDateEdit()
+    edit.setDisplayFormat("dd.MM.yyyy")
+    edit.setCalendarPopup(True)
+    moment = value or datetime.today()
+    edit.setDate(QDate(moment.year, moment.month, moment.day))
+    return edit
+
+
+def qdate_to_datetime(value: QDate) -> datetime:
+    return datetime(value.year(), value.month(), value.day())
+
+
+def card(title: str) -> tuple[QFrame, QLabel]:
+    frame = QFrame()
+    frame.setObjectName("card")
+    layout = QVBoxLayout(frame)
+    layout.setContentsMargins(12, 10, 12, 10)
+    caption = QLabel(title)
+    caption.setObjectName("cardTitle")
+    value = QLabel("-")
+    value.setObjectName("cardValue")
+    layout.addWidget(caption)
+    layout.addWidget(value)
+    return frame, value
+
+
+def editor_text(kind: str, value) -> str:
+    if is_blank(value):
+        return ""
+    if kind == schema.NUMBER and isinstance(value, float):
+        return f"{value:.10g}"
+    return display(kind, value)
+
+
+PLACEHOLDERS = {
+    schema.DATE: "dd.mm.yyyy",
+    schema.DATETIME: "dd.mm.yyyy hh:mm",
+    schema.MONTH: "mm/yyyy",
+    schema.NUMBER: "number",
+    schema.INT: "whole number",
+}
+
+
+class FilterBar(QWidget):
+    changed = Signal(str, object)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Filter (all words must match)")
+        self.search.setClearButtonEnabled(True)
+        self.column = QComboBox()
+        self.column.setMinimumWidth(180)
+        layout.addWidget(QLabel("Filter:"))
+        layout.addWidget(self.search, 1)
+        layout.addWidget(QLabel("in"))
+        layout.addWidget(self.column)
+        self.search.textChanged.connect(self._emit)
+        self.column.currentIndexChanged.connect(self._emit)
+
+    def set_columns(self, names: list[str], offset: int) -> None:
+        current = self.column.currentText()
+        self.column.blockSignals(True)
+        self.column.clear()
+        self.column.addItem("All columns", None)
+        for i, name in enumerate(names):
+            self.column.addItem(name, i + offset)
+        index = self.column.findText(current)
+        self.column.setCurrentIndex(max(index, 0))
+        self.column.blockSignals(False)
+
+    def _emit(self, *_):
+        self.changed.emit(self.search.text(), self.column.currentData())
+
+
+class RecordEditor(QWidget):
+    """Form with one field per column of a sheet."""
+
+    def __init__(self, sheet: Sheet, parent=None):
+        super().__init__(parent)
+        self.sheet = sheet
+        self.fields: dict[str, QWidget] = {}
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.title = QLabel()
+        self.title.setObjectName("sectionTitle")
+        outer.addWidget(self.title)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        host = QWidget()
+        self.form = QFormLayout(host)
+        self.form.setLabelAlignment(Qt.AlignRight)
+        scroll.setWidget(host)
+        outer.addWidget(scroll, 1)
+        self.build(sheet)
+
+    def build(self, sheet: Sheet) -> None:
+        self.sheet = sheet
+        while self.form.rowCount():
+            self.form.removeRow(0)
+        self.fields.clear()
+        for name in sheet.editable_headers():
+            kind = sheet.type_of(name)
+            if kind == schema.BOOL_TEXT:
+                widget = QComboBox()
+                widget.setEditable(True)
+                widget.addItems(["", schema.YES, schema.NO])
+            else:
+                widget = QLineEdit()
+                widget.setPlaceholderText(PLACEHOLDERS.get(kind, ""))
+            self.fields[name] = widget
+            self.form.addRow(name.strip(), widget)
+        for name in sheet.definition.formulas:
+            if name in sheet.headers:
+                widget = QLineEdit()
+                widget.setReadOnly(True)
+                widget.setPlaceholderText("calculated")
+                self.fields[name] = widget
+                self.form.addRow(name, widget)
+
+    def load(self, row: dict | None) -> None:
+        for name, widget in self.fields.items():
+            text = editor_text(self.sheet.type_of(name), row.get(name) if row else None)
+            if isinstance(widget, QComboBox):
+                widget.setCurrentText(text)
+            else:
+                widget.setText(text)
+
+    def values(self) -> tuple[dict, list[str]]:
+        values, errors = {}, []
+        for name, widget in self.fields.items():
+            if name in self.sheet.definition.formulas:
+                continue
+            text = widget.currentText() if isinstance(widget, QComboBox) else widget.text()
+            kind = self.sheet.type_of(name)
+            value = coerce(kind, text)
+            if value is None and not is_blank(text):
+                errors.append(f"{name.strip()}: '{text}' is not a valid {PLACEHOLDERS.get(kind, kind)}.")
+            values[name] = value
+        return values, errors
+
+    def set_value(self, name: str, value) -> None:
+        widget = self.fields.get(name)
+        if widget is None:
+            return
+        text = editor_text(self.sheet.type_of(name), value)
+        if isinstance(widget, QComboBox):
+            widget.setCurrentText(text)
+        else:
+            widget.setText(text)
+
+
+class SheetTab(QWidget):
+    """1:1 view of a database sheet: filter, sort, add, edit, delete."""
+
+    sheet_name = ""
+    checkable = False
+
+    def __init__(self, state: AppState, parent=None):
+        super().__init__(parent)
+        self.state = state
+        self.current: dict | None = None
+        self.is_new = False
+
+        layout = QVBoxLayout(self)
+        self.toolbar = QHBoxLayout()
+        self.add_btn = button("Add new")
+        self.edit_btn = button("Edit")
+        self.delete_btn = button("Delete")
+        for widget in (self.add_btn, self.edit_btn, self.delete_btn):
+            self.toolbar.addWidget(widget)
+        self.toolbar.addStretch(1)
+        self.count_label = QLabel()
+        self.count_label.setObjectName("muted")
+        self.toolbar.addWidget(self.count_label)
+        layout.addLayout(self.toolbar)
+
+        self.filter_bar = FilterBar()
+        layout.addWidget(self.filter_bar)
+
+        self.splitter = QSplitter(Qt.Horizontal)
+        self.model = SheetModel(None, checkable=self.checkable)
+        self.proxy = FilterProxy()
+        self.proxy.setSourceModel(self.model)
+        self.table = QTableView()
+        self.table.setModel(self.proxy)
+        self.table.setSortingEnabled(True)
+        self.table.sortByColumn(-1, Qt.AscendingOrder)  # workbook order until a header is clicked
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.table.setAlternatingRowColors(True)
+        self.table.verticalHeader().setDefaultSectionSize(24)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.doubleClicked.connect(lambda *_: self.edit_selected())
+        self.splitter.addWidget(self.table)
+
+        self.side = QWidget()
+        side_layout = QVBoxLayout(self.side)
+        side_layout.setContentsMargins(6, 0, 0, 0)
+        self.side_layout = side_layout
+        self.editor: RecordEditor | None = None
+        self.editor_host = QVBoxLayout()
+        self.editor_row = QHBoxLayout()  # subclasses may add panels next to the editor
+        self.editor_row.addLayout(self.editor_host, 1)
+        side_layout.addLayout(self.editor_row, 1)
+        buttons = QHBoxLayout()
+        self.save_btn = button("Save", primary=True)
+        self.refresh_btn = button("Refresh", tooltip="Discard unsaved changes")
+        self.side_delete_btn = button("Delete")
+        self.close_btn = button("Close")
+        for widget in (self.save_btn, self.refresh_btn, self.side_delete_btn, self.close_btn):
+            buttons.addWidget(widget)
+        side_layout.addLayout(buttons)
+        self.side.hide()
+        self.splitter.addWidget(self.side)
+        self.splitter.setStretchFactor(0, 3)
+        self.splitter.setStretchFactor(1, 2)
+        layout.addWidget(self.splitter, 1)
+
+        self.add_btn.clicked.connect(self.add_new)
+        self.edit_btn.clicked.connect(self.edit_selected)
+        self.delete_btn.clicked.connect(self.delete_rows)
+        self.save_btn.clicked.connect(self.save_current)
+        self.refresh_btn.clicked.connect(self.refresh_current)
+        self.side_delete_btn.clicked.connect(self.delete_current)
+        self.close_btn.clicked.connect(self.close_editor)
+        self.filter_bar.changed.connect(self._filter)
+        self.proxy.layoutChanged.connect(self._update_count)
+        self.proxy.rowsInserted.connect(self._update_count)
+        self.proxy.rowsRemoved.connect(self._update_count)
+        self.proxy.modelReset.connect(self._update_count)
+        state.data_changed.connect(self.on_data_changed)
+        self.on_data_changed()
+
+    # --------------------------------------------------------------- data
+    @property
+    def sheet(self) -> Sheet | None:
+        return self.state.db.sheet(self.sheet_name) if self.state.db else None
+
+    def on_data_changed(self) -> None:
+        sheet = self.sheet
+        if self.current is not None and (sheet is None or (not self.is_new and
+                                                            not any(r is self.current for r in sheet.rows))):
+            self.close_editor()
+        self.model.set_sheet(sheet)
+        self.filter_bar.set_columns(self.model.columns, self.model.offset)
+        if sheet is not None:
+            if self.editor is None:
+                self.editor = RecordEditor(sheet)
+                self.editor_host.addWidget(self.editor)
+            elif self.editor.sheet is not sheet:
+                self.editor.build(sheet)
+                if self.current is not None:
+                    self.editor.load(self.current)
+        self.table.resizeColumnsToContents()
+        for column in range(self.model.columnCount()):
+            if self.table.columnWidth(column) > 260:
+                self.table.setColumnWidth(column, 260)
+        for widget in (self.add_btn, self.edit_btn, self.delete_btn):
+            widget.setEnabled(sheet is not None)
+        self._update_count()
+
+    def _filter(self, text: str, column) -> None:
+        self.proxy.set_filter(text, column)
+        self._update_count()
+
+    def _update_count(self, *_) -> None:
+        total = self.model.rowCount()
+        shown = self.proxy.rowCount()
+        self.count_label.setText(f"{shown} of {total} rows" if shown != total else f"{total} rows")
+
+    def selected_rows(self) -> list[dict]:
+        rows = sorted({self.proxy.mapToSource(i).row() for i in self.table.selectionModel().selectedRows()})
+        return [self.model.row_at(r) for r in rows]
+
+    # ------------------------------------------------------------- editor
+    def open_editor(self, row: dict | None, is_new: bool) -> None:
+        if self.editor is None:
+            return
+        self.current = row
+        self.is_new = is_new
+        self.editor.title.setText("New record" if is_new else self.describe(row))
+        self.editor.load(row)
+        self.side_delete_btn.setEnabled(not is_new)
+        self.side.show()
+        self.on_editor_opened()
+
+    def describe(self, row: dict) -> str:
+        keys = self.sheet.definition.key_columns
+        return " / ".join(str(display(self.sheet.type_of(k), row.get(k))) for k in keys)
+
+    def on_editor_opened(self) -> None:
+        """Hook for subclasses."""
+
+    def add_new(self) -> None:
+        row = self.sheet.new_row()
+        self.prepare_new(row)
+        self.open_editor(row, True)
+
+    def prepare_new(self, row: dict) -> None:
+        if "Id" in self.sheet.headers:
+            row["Id"] = self.sheet.next_id()
+
+    def edit_selected(self) -> None:
+        rows = self.selected_rows()
+        if not rows:
+            QMessageBox.information(self, "Edit", "Select a row first.")
+            return
+        self.open_editor(rows[0], False)
+
+    def close_editor(self) -> None:
+        self.current = None
+        self.is_new = False
+        self.side.hide()
+
+    def refresh_current(self) -> None:
+        if self.current is not None:
+            self.editor.load(self.current)
+            self.on_editor_opened()
+
+    def validate(self, values: dict) -> list[str]:
+        errors = []
+        keys = self.sheet.definition.key_columns
+        if all(not is_blank(values.get(k)) for k in keys):
+            wanted = tuple(norm_key(values.get(k)) for k in keys)
+            for row in self.sheet.rows:
+                if row is self.current:
+                    continue
+                if tuple(norm_key(row.get(k)) for k in keys) == wanted:
+                    errors.append(f"A record with the same {', '.join(k.strip() for k in keys)} already exists.")
+                    break
+        else:
+            errors.append(f"Fill in {', '.join(k.strip() for k in keys)}.")
+        return errors
+
+    def before_save(self, row: dict, values: dict) -> bool:
+        """Hook: adjust values or other sheets before saving. Return False to cancel."""
+        return True
+
+    def save_current(self) -> None:
+        if self.current is None:
+            return
+        values, errors = self.editor.values()
+        errors += self.validate(values)
+        if errors:
+            QMessageBox.warning(self, "Check the values", "\n".join(errors))
+            return
+        if not self.before_save(self.current, values):
+            return
+        self.current.update(values)
+        if self.is_new:
+            self.sheet.rows.append(self.current)
+        row = self.current
+        try:
+            self.after_apply(row)
+        except Exception as exc:
+            QMessageBox.critical(self, "Save failed", f"{exc}\n\nUnsaved changes were discarded.")
+            self.state.discard()
+            return
+        self.is_new = False
+        if self.state.save(self):
+            self.open_editor(row, False)
+            self.select_row(row)
+
+    def after_apply(self, row: dict) -> None:
+        """Hook: the edited row is in the sheet, the database is not saved yet."""
+
+    def select_row(self, row: dict) -> None:
+        for r in range(self.model.rowCount()):
+            if self.model.row_at(r) is row:
+                index = self.proxy.mapFromSource(self.model.index(r, 0))
+                if index.isValid():
+                    self.table.selectRow(index.row())
+                    self.table.scrollTo(index)
+                return
+
+    def rows_to_delete(self) -> list[dict]:
+        if self.checkable and self.model.checked_rows():
+            return self.model.checked_rows()
+        return self.selected_rows()
+
+    def delete_rows(self) -> None:
+        self._delete(self.rows_to_delete())
+
+    def delete_current(self) -> None:
+        if self.current is not None and not self.is_new:
+            self._delete([self.current])
+
+    def _delete(self, rows: list[dict]) -> None:
+        if not rows:
+            QMessageBox.information(self, "Delete", "Select the rows to delete first.")
+            return
+        answer = QMessageBox.question(self, "Delete", f"Delete {len(rows)} record(s) from '{self.sheet_name}'?")
+        if answer != QMessageBox.Yes:
+            return
+        ids = {id(r) for r in rows}
+        self.sheet.rows = [r for r in self.sheet.rows if id(r) not in ids]
+        if self.current is not None and id(self.current) in ids:
+            self.close_editor()
+        self.after_delete(rows)
+        self.state.save(self)
+
+    def after_delete(self, rows: list[dict]) -> None:
+        """Hook for subclasses."""

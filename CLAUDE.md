@@ -1,0 +1,61 @@
+# CLAUDE.md
+
+Pokyny pro práci v tomto repozitáři.
+
+## Projekt
+
+PoS tool: desktopová aplikace v Pythonu (PySide6) pro správu certifikátů PoS (Proof of Sustainability)
+pro biometan. Data jsou v excelové databázi *Biomethane Register* (listy `Contracts`, `Tranches`,
+`PoS`, `INFO`), výstupem jsou certifikáty vyplněné do šablony ISCC `templates/PoS_Template_4.0.xlsx`.
+Zadání a popis karet: `README.md`.
+
+## Příkazy
+
+- Spuštění: `python -m pos_tool [cesta_k_databázi]`
+- Testy: `python -m pytest -q` (UI testy běží offscreen; v Linuxu je potřeba `libegl1`).
+- Kontrola vzhledu bez displeje: `QT_QPA_PLATFORM=offscreen`, okno uložit přes `window.grab().save(...)`.
+
+## Struktura
+
+- `pos_tool/schema.py` – názvy sloupců 1:1 podle hlavičky v Excelu (včetně překlepů jako
+  `Total emmissions`, `low ILUC risk ` s mezerou na konci), typy sloupců, povinné sloupce, vzorce.
+- `pos_tool/store.py` – načtení/uložení databáze. Čtení `.xlsx/.xlsm` (openpyxl) a `.xlsb` (pyxlsb),
+  zápis `.xlsx/.xlsm` přes openpyxl, `.xlsb` přes xlwings (Excel). Zálohy, kontrola změny souboru (mtime).
+- `pos_tool/domain/register.py` – smlouvy a tranše: cena podle CI, předběžné tranše, nahrazování.
+- `pos_tool/domain/transfer.py` – export (převod certifikátů), nepřevedené objemy, číslování PoS.
+- `pos_tool/domain/analytics.py` – Overview a Prediction (pandas).
+- `pos_tool/domain/counterparties.py` – counterparty list (adresy, čísla certifikátů) a kontroly.
+- `pos_tool/certificate.py` – vyplnění šablony PoS přímo v XML (zip).
+- `pos_tool/ui/` – okno a karty. `widgets.SheetTab` je společný základ karet Certificates/Tranches/Contracts.
+- `tests/fixtures.py` – smyšlená databáze se stejnou strukturou jako skutečný registr.
+
+## Pravidla a rozhodnutí
+
+- Řádky listů jsou v paměti jako `list[dict]` klíčovaný textem hlavičky. Nové sloupce v Excelu se
+  načtou automaticky (jako text); typ přidej do `schema.py`.
+- Při ukládání se přepisuje jen datová oblast (od řádku 2) listů Contracts/Tranches/PoS; hlavička,
+  formáty a ostatní listy zůstávají. `Value [EUR]` se zapisuje jako vzorec `=J{r}*H{r}`, sloupec
+  `filter` v PoS se nezapisuje.
+- Šablonu PoS **neotvírat přes openpyxl pro zápis** – zahodí zaškrtávací pole (form controls)
+  a rozšířené validace dat. Upravuje se jen XML listu `PoS form` (+ ctrlProps/VML u nepropojených
+  zaškrtávacích polí „Same as address…“) a nastavuje se `fullCalcOnLoad`.
+- Vazba odchozího řádku na příchozí: `Previous PoS = <PoS_Number>#<Line>`; příchozí řádek dostane
+  číslo nového PoS do `Following PoS` (`;` oddělovač). Starší řádky s vyplněným `Following PoS` bez
+  `#` odkazů se berou jako plně převedené.
+- Směr smlouvy podle `Entity_Position`: `Buy` = příchozí, `Sell` = odchozí.
+- Cena: `Price_Base + (CI_Base − CI) × Price_Step`, zaokrouhleno na 2 desetinná místa.
+- Hodnoty, které na PoS chybí, se doplňují z `Settings.defaults`, ne natvrdo v kódu.
+- Skutečná data (databáze `.xlsb`, e-maily `.msg`, counterparty list) do repozitáře nepatří –
+  repozitář je veřejný. Testy používají jen `tests/fixtures.py`.
+
+## Styl
+
+- Texty v aplikaci jsou anglicky (stejně jako názvy karet a sloupců) a v neutrálním tónu.
+- Dokumentace pro uživatele (README) je česky.
+- Před commitem spusť testy.
+
+## Otevřené body
+
+- Karta Import (načítání příchozích PoS z dokumentů) zatím není implementovaná.
+- Formát counterparty listu není známý; mapování sloupců je v Settings.
+- Zápis do `.xlsb` přes xlwings není otestovaný na reálném Excelu.

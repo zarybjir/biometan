@@ -1,0 +1,63 @@
+"""Start the main window offscreen and run a transfer through the Export tab."""
+import os
+from datetime import datetime
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+
+from PySide6.QtCore import QDate  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
+
+from pos_tool.config import Settings  # noqa: E402
+from pos_tool.store import Database  # noqa: E402
+from pos_tool.ui.main_window import MainWindow  # noqa: E402
+from pos_tool.ui.state import AppState  # noqa: E402
+
+from .fixtures import build  # noqa: E402
+
+
+@pytest.fixture
+def window(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: pytest.fail(str(a[2]))))
+    db = build(tmp_path / "register.xlsx")
+    settings = Settings({"database_path": str(db), "output_dir": str(tmp_path / "out")},
+                        path=tmp_path / "settings.json")
+    state = AppState(settings)
+    state.reload()
+    win = MainWindow(state)
+    win.show()
+    app.processEvents()
+    yield win, db, tmp_path
+    win.close()
+
+
+def test_export_transfer(window):
+    win, db, tmp_path = window
+    tab = win.export_tab
+    tab.month.setDate(QDate(2026, 11, 1))
+    tab.tree.setCurrentItem(tab.tree.topLevelItem(0))
+    tab.check_all(True)
+    tab.issue_date.setDate(QDate(2026, 12, 3))
+    tab.run_transfer()
+    saved = Database(db).load()
+    assert [r["PoS_Number"] for r in saved.pos.rows].count("CZ20261201") == 2
+    assert (tmp_path / "out" / "CZ20261201.xlsx").exists()
+    assert tab.tree.topLevelItem(0).text(5) == "0.000"
+
+
+def test_contract_plan(window):
+    win, db, _ = window
+    tab = win.contracts_tab
+    tab.add_new()
+    for name, value in {"Contract_Number": "S-002", "Entity": "CEECZ", "Counterparty": "Buyer",
+                        "Entity_Position": "Sell", "CI_Base": "-100", "Price_Base": "145", "Price_Step": "0.5"}.items():
+        tab.editor.fields[name].setText(value)
+    tab.plan.add_row(datetime(2027, 1, 1), 100, -95)
+    tab.save_current()
+    rows = [t for t in Database(db).load().tranches.rows if t["Contract number"] == "S-002"]
+    assert len(rows) == 1 and rows[0]["Preliminary"] == "yes" and rows[0]["Unit price [EUR/MWh]"] == 142.5

@@ -1,0 +1,353 @@
+"""Export: transfer certificates of incoming tranches to an outgoing contract."""
+from __future__ import annotations
+
+from datetime import datetime
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout,
+    QHeaderView, QLabel, QMessageBox, QSplitter, QTableWidget, QTableWidgetItem, QTreeWidget,
+    QTreeWidgetItem, QVBoxLayout, QWidget,
+)
+
+from .. import certificate, schema
+from ..domain import register, transfer
+from ..schema import C, P, T
+from ..util import fmt_month, fmt_number, norm_key, to_float, to_int, to_text
+from .state import AppState
+from .widgets import button, date_edit, month_edit, qdate_to_datetime
+
+LINE_COLUMNS = ["", "PoS", "Line", "Feedstock", "Dispatch date", "CI", "LHV [MWh]", "HHV [MWh]",
+                "Available HHV", "Transfer HHV"]
+
+
+def num_item(value, decimals=3) -> QTableWidgetItem:
+    item = QTableWidgetItem(fmt_number(value, decimals))
+    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+    return item
+
+
+class ExportTab(QWidget):
+    def __init__(self, state: AppState, parent=None):
+        super().__init__(parent)
+        self.state = state
+        self.tranches: list[transfer.IncomingTranche] = []
+        self.current: transfer.IncomingTranche | None = None
+        self.line_rows: list[dict] = []
+
+        layout = QVBoxLayout(self)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Delivery month:"))
+        self.month = month_edit()
+        top.addWidget(self.month)
+        self.load_btn = button("Load")
+        top.addWidget(self.load_btn)
+        top.addStretch(1)
+        layout.addLayout(top)
+
+        splitter = QSplitter(Qt.Horizontal)
+        # left: incoming tranches
+        self.tree = QTreeWidget()
+        self.tree.setHeaderLabels(["Contract", "Supplier", "No.", "PoS", "Total [MWh]", "Untransferred [MWh]"])
+        self.tree.setRootIsDecorated(False)
+        self.tree.setAlternatingRowColors(True)
+        self.tree.header().setSectionResizeMode(QHeaderView.Interactive)
+        self.tree.itemSelectionChanged.connect(self.on_tranche_selected)
+        splitter.addWidget(self.tree)
+
+        # middle: certificates
+        middle = QWidget()
+        mid_layout = QVBoxLayout(middle)
+        mid_layout.setContentsMargins(0, 0, 0, 0)
+        self.lines = QTableWidget(0, len(LINE_COLUMNS))
+        self.lines.setHorizontalHeaderLabels(LINE_COLUMNS)
+        self.lines.verticalHeader().setVisible(False)
+        self.lines.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.lines.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.lines.setAlternatingRowColors(True)
+        self.lines.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
+        self.lines.horizontalHeader().setStretchLastSection(True)
+        self.lines.itemChanged.connect(self.on_check_changed)
+        mid_layout.addWidget(self.lines, 1)
+        sums = QHBoxLayout()
+        self.all_btn = button("Select all")
+        self.none_btn = button("Clear")
+        self.sum_label = QLabel("Selected: 0 MWh")
+        self.sum_label.setObjectName("sectionTitle")
+        sums.addWidget(self.all_btn)
+        sums.addWidget(self.none_btn)
+        sums.addStretch(1)
+        sums.addWidget(self.sum_label)
+        mid_layout.addLayout(sums)
+        splitter.addWidget(middle)
+
+        # right: tranche details
+        right = QGroupBox("Tranche")
+        form = QFormLayout(right)
+        self.details = {}
+        for key in ("Contract", "Supplier", "Tranche", "Delivery month", "Total volume", "Untransferred volume",
+                    "Unit price", "Total price", "CI"):
+            label = QLabel("-")
+            label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            self.details[key] = label
+            form.addRow(key + ":", label)
+        self.target = QComboBox()
+        self.target.setMinimumWidth(160)
+        self.target_info = QLabel("")
+        self.target_info.setObjectName("muted")
+        self.target_info.setWordWrap(True)
+        self.issue_date = date_edit()
+        self.generate_box = QCheckBox("Generate certificate files")
+        self.generate_box.setChecked(True)
+        self.transfer_btn = button("Transfer certificates", primary=True)
+        form.addRow("Transfer to contract:", self.target)
+        form.addRow("", self.target_info)
+        form.addRow("Date of issuance:", self.issue_date)
+        form.addRow("", self.generate_box)
+        form.addRow("", self.transfer_btn)
+        splitter.addWidget(right)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 6)
+        splitter.setStretchFactor(2, 2)
+        splitter.setSizes([430, 760, 330])
+        layout.addWidget(splitter, 1)
+
+        self.load_btn.clicked.connect(self.load)
+        self.month.dateChanged.connect(lambda *_: self.load())
+        self.all_btn.clicked.connect(lambda: self.check_all(True))
+        self.none_btn.clicked.connect(lambda: self.check_all(False))
+        self.target.currentIndexChanged.connect(self.update_target_info)
+        self.transfer_btn.clicked.connect(self.run_transfer)
+        state.data_changed.connect(self.load)
+        self.load()
+
+    # ------------------------------------------------------------ loading
+    def load(self) -> None:
+        keep = None
+        if self.current is not None:
+            keep = (norm_key(self.current.tranche.get(T.CONTRACT)), to_int(self.current.tranche.get(T.NUMBER)))
+        self.tree.clear()
+        self.tranches = []
+        self.current = None
+        db = self.state.db
+        self.fill_targets()
+        if db is None:
+            self.show_lines()
+            return
+        month = qdate_to_datetime(self.month.date())
+        self.tranches = transfer.incoming_tranches(db, month, self.state.settings)
+        select = None
+        for i, t in enumerate(self.tranches):
+            supplier = to_text(t.tranche.get(T.SUPPLIER)) or (t.contract or {}).get(C.COUNTERPARTY) or ""
+            item = QTreeWidgetItem([
+                to_text(t.tranche.get(T.CONTRACT)) or "", supplier, str(to_int(t.tranche.get(T.NUMBER)) or ""),
+                str(t.certificate_count), fmt_number(t.total), fmt_number(t.remaining)])
+            for col in (2, 3, 4, 5):
+                item.setTextAlignment(col, Qt.AlignRight | Qt.AlignVCenter)
+            item.setData(0, Qt.UserRole, i)
+            if t.remaining <= 1e-6:
+                for col in range(6):
+                    item.setForeground(col, self.palette().placeholderText())
+            self.tree.addTopLevelItem(item)
+            if keep == (norm_key(t.tranche.get(T.CONTRACT)), to_int(t.tranche.get(T.NUMBER))):
+                select = item
+        for col in range(self.tree.columnCount()):
+            self.tree.resizeColumnToContents(col)
+        if select is not None:
+            self.tree.setCurrentItem(select)
+        else:
+            self.show_lines()
+
+    def fill_targets(self) -> None:
+        current = self.target.currentData()
+        self.target.blockSignals(True)
+        self.target.clear()
+        if self.state.db is not None:
+            for row in sorted(self.state.db.contracts.rows, key=lambda r: norm_key(r.get(C.NUMBER))):
+                if register.direction(row) == "out":
+                    label = f"{to_text(row.get(C.NUMBER))} - {to_text(row.get(C.COUNTERPARTY)) or ''}"
+                    self.target.addItem(label, to_text(row.get(C.NUMBER)))
+        index = self.target.findData(current)
+        self.target.setCurrentIndex(max(index, 0))
+        self.target.blockSignals(False)
+
+    def on_tranche_selected(self) -> None:
+        items = self.tree.selectedItems()
+        self.current = self.tranches[items[0].data(0, Qt.UserRole)] if items else None
+        self.show_lines()
+
+    def show_lines(self) -> None:
+        self.lines.setRowCount(0)
+        self.line_rows = []
+        t = self.current
+        for label in self.details.values():
+            label.setText("-")
+        if t is None:
+            self.update_sum()
+            return
+        index = transfer.TransferIndex(self.state.db, self.state.settings.default("hhv_lhv_coefficient"))
+        lines = sorted(t.lines, key=lambda r: (norm_key(r.get(P.NUMBER)), to_int(r.get(P.LINE)) or 0))
+        self.lines.blockSignals(True)
+        for line in lines:
+            available = index.remaining(line)
+            if available <= 1e-6:
+                continue
+            r = self.lines.rowCount()
+            self.lines.insertRow(r)
+            self.line_rows.append(line)
+            check = QTableWidgetItem()
+            check.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
+            check.setCheckState(Qt.Unchecked)
+            self.lines.setItem(r, 0, check)
+            self.lines.setItem(r, 1, QTableWidgetItem(to_text(line.get(P.NUMBER)) or ""))
+            self.lines.setItem(r, 2, num_item(to_int(line.get(P.LINE)), 0))
+            self.lines.setItem(r, 3, QTableWidgetItem(to_text(line.get(P.FEEDSTOCK)) or ""))
+            self.lines.setItem(r, 4, QTableWidgetItem(to_text(line.get(P.DISPATCH_DATE)) or ""))
+            self.lines.setItem(r, 5, num_item(line.get(P.CI), 2))
+            self.lines.setItem(r, 6, num_item(line.get(P.LHV)))
+            self.lines.setItem(r, 7, num_item(transfer.line_hhv(line)))
+            self.lines.setItem(r, 8, num_item(available))
+            spin = QDoubleSpinBox()
+            spin.setDecimals(3)
+            spin.setRange(0, available)
+            spin.setValue(0)
+            spin.setEnabled(False)
+            spin.valueChanged.connect(self.update_sum)
+            self.lines.setCellWidget(r, 9, spin)
+        self.lines.blockSignals(False)
+        self.lines.resizeColumnsToContents()
+        self.lines.setColumnWidth(3, min(max(self.lines.columnWidth(3), 120), 220))
+        self.lines.setColumnWidth(9, 120)
+
+        contract = t.contract or {}
+        self.details["Contract"].setText(to_text(t.tranche.get(T.CONTRACT)) or "")
+        self.details["Supplier"].setText(to_text(t.tranche.get(T.SUPPLIER)) or to_text(contract.get(C.COUNTERPARTY)) or "")
+        self.details["Tranche"].setText(str(to_int(t.tranche.get(T.NUMBER)) or ""))
+        self.details["Delivery month"].setText(fmt_month(register.tranche_month(t.tranche)))
+        self.details["Total volume"].setText(f"{fmt_number(t.total)} MWh")
+        self.details["Untransferred volume"].setText(f"{fmt_number(t.remaining)} MWh")
+        self.details["Unit price"].setText(f"{fmt_number(t.tranche.get(T.UNIT_PRICE), 2)} EUR/MWh")
+        self.details["Total price"].setText(f"{fmt_number(t.tranche.get(T.VALUE), 2)} EUR")
+        self.details["CI"].setText(fmt_number(t.tranche.get(T.CI), 2))
+        following = to_text(contract.get(C.FOLLOWING))
+        if following:
+            index_target = self.target.findData(following)
+            if index_target < 0:
+                for i in range(self.target.count()):
+                    if norm_key(self.target.itemData(i)) == norm_key(following):
+                        index_target = i
+            if index_target >= 0:
+                self.target.setCurrentIndex(index_target)
+        self.update_sum()
+
+    # ---------------------------------------------------------- selection
+    def on_check_changed(self, item: QTableWidgetItem) -> None:
+        if item.column() != 0:
+            return
+        spin: QDoubleSpinBox = self.lines.cellWidget(item.row(), 9)
+        if spin is None:
+            return
+        checked = item.checkState() == Qt.Checked
+        spin.setEnabled(checked)
+        spin.setValue(spin.maximum() if checked else 0.0)
+        self.update_sum()
+
+    def check_all(self, checked: bool) -> None:
+        for r in range(self.lines.rowCount()):
+            self.lines.item(r, 0).setCheckState(Qt.Checked if checked else Qt.Unchecked)
+
+    def selections(self) -> list[transfer.Selection]:
+        out = []
+        for r, line in enumerate(self.line_rows):
+            if self.lines.item(r, 0).checkState() == Qt.Checked:
+                value = self.lines.cellWidget(r, 9).value()
+                if value > 0:
+                    out.append(transfer.Selection(line, value))
+        return out
+
+    def update_sum(self, *_) -> None:
+        selected = self.selections()
+        total = sum(s.hhv for s in selected)
+        self.sum_label.setText(f"Selected: {fmt_number(total)} MWh ({len(selected)} lines)")
+        self.transfer_btn.setEnabled(bool(selected) and self.target.count() > 0)
+        self.update_target_info()
+
+    def update_target_info(self, *_) -> None:
+        if self.state.db is None:
+            self.target_info.setText("")
+            return
+        contract = register.find_contract(self.state.db, self.target.currentData())
+        if contract is None:
+            self.target_info.setText("No sales contract available." if self.target.count() == 0 else "")
+            return
+        selected = self.selections()
+        text = f"Counterparty: {to_text(contract.get(C.COUNTERPARTY)) or '-'}"
+        known = [(to_float(s.line.get(P.CI)), s.hhv) for s in selected if to_float(s.line.get(P.CI)) is not None]
+        if known:
+            ci = sum(c * v for c, v in known) / sum(v for _, v in known)
+            price = register.unit_price(contract, ci)
+            volume = sum(s.hhv for s in selected)
+            if price is not None:
+                text += f"\nCI {ci:.2f} -> {price:.2f} EUR/MWh, {fmt_number(price * volume, 2)} EUR"
+            if register.ci_out_of_range(contract, ci):
+                text += "\nCI is outside the contract range."
+        self.target_info.setText(text)
+
+    # ----------------------------------------------------------- transfer
+    def ask_replace(self, preliminary: dict, volume: float) -> bool:
+        answer = QMessageBox.question(
+            self, "Preliminary tranche",
+            f"Preliminary tranche {to_int(preliminary.get(T.NUMBER))} of contract "
+            f"{to_text(preliminary.get(T.CONTRACT))} has {fmt_number(preliminary.get(T.QUANTITY))} MWh, "
+            f"the transfer has {fmt_number(volume)} MWh.\n\n"
+            "Yes: replace the preliminary tranche.\n"
+            "No: keep it and insert the new tranche before it (preliminary tranches are renumbered).",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+        return answer == QMessageBox.Yes
+
+    def run_transfer(self) -> None:
+        if self.current is None or self.state.db is None:
+            return
+        selected = self.selections()
+        target = self.target.currentData()
+        if not selected or not target:
+            return
+        generate = self.generate_box.isChecked()
+        if generate and not self.state.settings.get("output_dir"):
+            QMessageBox.warning(self, "Transfer", "Set the output folder for certificates in Settings first.")
+            return
+        volume = sum(s.hhv for s in selected)
+        answer = QMessageBox.question(
+            self, "Transfer certificates",
+            f"Transfer {fmt_number(volume)} MWh ({len(selected)} lines) to contract {target}?")
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            result = transfer.transfer(
+                self.state.db, self.state.settings, self.state.parties,
+                source_tranche=self.current.tranche, selections=selected, target_contract_number=target,
+                issue_date=qdate_to_datetime(self.issue_date.date()), decide=self.ask_replace)
+        except Exception as exc:
+            self.state.discard()
+            QMessageBox.warning(self, "Transfer", str(exc))
+            return
+        # keep the new rows before saving (save may reload on conflict)
+        by_number = {}
+        for row in result.new_rows:
+            by_number.setdefault(row[P.NUMBER], []).append(row)
+        if not self.state.save(self):
+            return
+        lines = [f"PoS issued: {', '.join(result.pos_numbers)}",
+                 f"Tranche {to_int(result.tranche.get(T.NUMBER))} of contract {target} ({result.tranche_action})."]
+        notes = list(result.warnings)
+        if generate:
+            for number, rows in by_number.items():
+                try:
+                    path, warnings = certificate.generate(rows, self.state.settings)
+                    lines.append(f"File: {path}")
+                    notes += [f"{number}: {w}" for w in warnings]
+                except Exception as exc:
+                    notes.append(f"{number}: certificate not created: {exc}")
+        if notes:
+            lines += ["", "Notes:"] + notes
+        QMessageBox.information(self, "Transfer finished", "\n".join(lines))

@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+# Real data stays outside the repository
+*.xlsb
+*.msg
+_backup_pos_tool/
+~tmp_*
+~$*

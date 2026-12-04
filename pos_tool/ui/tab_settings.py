@@ -1,0 +1,264 @@
+"""Settings tab."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
+)
+
+from .state import AppState
+from .widgets import button
+
+
+class PathField(QWidget):
+    def __init__(self, mode: str, file_filter: str = "", parent=None):
+        super().__init__(parent)
+        self.mode = mode
+        self.file_filter = file_filter
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.edit = QLineEdit()
+        browse = QPushButton("Browse...")
+        layout.addWidget(self.edit, 1)
+        layout.addWidget(browse)
+        browse.clicked.connect(self.browse)
+
+    def browse(self) -> None:
+        start = self.edit.text() or str(Path.home())
+        if self.mode == "dir":
+            path = QFileDialog.getExistingDirectory(self, "Select folder", start)
+        else:
+            path, _ = QFileDialog.getOpenFileName(self, "Select file", start, self.file_filter)
+        if path:
+            self.edit.setText(path)
+
+    def text(self) -> str:
+        return self.edit.text().strip()
+
+    def setText(self, text: str) -> None:
+        self.edit.setText(text or "")
+
+
+EXCEL_FILTER = "Excel (*.xlsb *.xlsx *.xlsm);;All files (*)"
+
+
+class SettingsTab(QWidget):
+    def __init__(self, state: AppState, on_theme=None, parent=None):
+        super().__init__(parent)
+        self.state = state
+        self.on_theme = on_theme
+        outer = QVBoxLayout(self)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        host = QWidget()
+        layout = QVBoxLayout(host)
+        scroll.setWidget(host)
+        outer.addWidget(scroll, 1)
+
+        files = QGroupBox("Files")
+        f = QFormLayout(files)
+        self.database = PathField("file", EXCEL_FILTER)
+        self.template = PathField("file", "Excel (*.xlsx)")
+        self.output = PathField("dir")
+        self.backup = PathField("dir")
+        self.keep = QSpinBox()
+        self.keep.setRange(0, 1000)
+        f.addRow("Database (Biomethane Register):", self.database)
+        f.addRow("PoS template:", self.template)
+        f.addRow("Output folder for certificates:", self.output)
+        f.addRow("Backup folder:", self.backup)
+        f.addRow("Backups to keep:", self.keep)
+        hint = QLabel("Without a backup folder, backups go to '_backup_pos_tool' next to the database. "
+                      "Saving .xlsb needs Excel and xlwings; .xlsx/.xlsm is saved directly.")
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        f.addRow("", hint)
+        layout.addWidget(files)
+
+        parties = QGroupBox("Counterparty list")
+        p = QFormLayout(parties)
+        self.cp_path = PathField("file", EXCEL_FILTER + ";;CSV (*.csv)")
+        self.cp_sheet = QLineEdit()
+        self.cp_sheet.setPlaceholderText("first sheet")
+        self.cp_header = QSpinBox()
+        self.cp_header.setRange(1, 100)
+        self.cp_columns = {key: QLineEdit() for key in ("name", "code", "address", "certificate", "valid_to")}
+        p.addRow("File:", self.cp_path)
+        p.addRow("Sheet:", self.cp_sheet)
+        p.addRow("Header row:", self.cp_header)
+        labels = {"name": "Column - name", "code": "Column - code / short name", "address": "Column - address",
+                  "certificate": "Column - certificate number", "valid_to": "Column - certificate valid to"}
+        for key, widget in self.cp_columns.items():
+            p.addRow(labels[key] + ":", widget)
+        self.cp_status = QLabel()
+        self.cp_status.setObjectName("muted")
+        self.cp_status.setWordWrap(True)
+        p.addRow("", self.cp_status)
+        layout.addWidget(parties)
+
+        entities = QGroupBox("Own entities (outgoing PoS)")
+        e = QFormLayout(entities)
+        self.entity_fields = {}
+        for code in ("CEECZ", "CEEHU"):
+            name = QLineEdit()
+            name.setPlaceholderText("name as in the counterparty list")
+            pattern = QLineEdit()
+            pattern.setPlaceholderText("e.g. CZ{yyyy}{mm}{seq:02d}")
+            self.entity_fields[code] = (name, pattern)
+            e.addRow(f"{code} - name:", name)
+            e.addRow(f"{code} - PoS number pattern:", pattern)
+        note = QLabel("Pattern fields: {yyyy}, {yy}, {mm} from the date of issuance, {seq} = next free number.")
+        note.setObjectName("muted")
+        e.addRow("", note)
+        layout.addWidget(entities)
+
+        output = QGroupBox("Outgoing PoS and defaults for missing values")
+        o = QFormLayout(output)
+        self.quantity = QComboBox()
+        self.quantity.addItems(["LHV", "HHV"])
+        self.pdf = QComboBox()
+        self.pdf.addItems(["none", "excel", "libreoffice"])
+        self.coefficient = QDoubleSpinBox()
+        self.coefficient.setDecimals(4)
+        self.coefficient.setRange(0.5, 2)
+        self.tolerance = QDoubleSpinBox()
+        self.tolerance.setDecimals(3)
+        self.tolerance.setRange(0, 1000)
+        self.product = QLineEdit()
+        self.custody = QLineEdit()
+        self.eu_red = QCheckBox("EU RED compliant material")
+        self.eec_method = QComboBox()
+        self.eec_method.addItems(["Actual", "DDV", "NUTSII"])
+        self.yes_no = {}
+        for key in ("art29", "waste_residue", "low_iluc", "intermediate_crop"):
+            combo = QComboBox()
+            combo.addItems(["yes", "no"])
+            self.yes_no[key] = combo
+        o.addRow("Quantity printed on PoS:", self.quantity)
+        o.addRow("PDF export:", self.pdf)
+        o.addRow("HHV/LHV coefficient:", self.coefficient)
+        o.addRow("Preliminary tranche volume tolerance [MWh]:", self.tolerance)
+        o.addRow("Type of product:", self.product)
+        o.addRow("Chain of custody:", self.custody)
+        o.addRow("", self.eu_red)
+        o.addRow("Eec GHG method:", self.eec_method)
+        o.addRow("Fulfils Art. 29 RED:", self.yes_no["art29"])
+        o.addRow("Waste / residue:", self.yes_no["waste_residue"])
+        o.addRow("Low ILUC risk:", self.yes_no["low_iluc"])
+        o.addRow("Intermediate crop:", self.yes_no["intermediate_crop"])
+        layout.addWidget(output)
+
+        general = QGroupBox("General")
+        g = QFormLayout(general)
+        self.theme = QComboBox()
+        self.theme.addItems(["light", "dark"])
+        self.email = QLineEdit()
+        self.email.setPlaceholderText("for reports (not used yet)")
+        g.addRow("Appearance:", self.theme)
+        g.addRow("Report e-mail:", self.email)
+        self.settings_file = QLabel()
+        self.settings_file.setObjectName("muted")
+        g.addRow("Settings file:", self.settings_file)
+        layout.addWidget(general)
+        layout.addStretch(1)
+
+        buttons = QHBoxLayout()
+        self.save_btn = button("Save settings", primary=True)
+        self.revert_btn = button("Revert")
+        self.reload_btn = button("Reload data")
+        buttons.addWidget(self.save_btn)
+        buttons.addWidget(self.revert_btn)
+        buttons.addStretch(1)
+        buttons.addWidget(self.reload_btn)
+        outer.addLayout(buttons)
+        self.save_btn.clicked.connect(self.save)
+        self.revert_btn.clicked.connect(self.load)
+        self.reload_btn.clicked.connect(self.state.reload)
+        state.data_changed.connect(self.update_status)
+        self.load()
+
+    def load(self) -> None:
+        s = self.state.settings
+        self.database.setText(s["database_path"])
+        self.template.setText(s["template_path"])
+        self.output.setText(s["output_dir"])
+        self.backup.setText(s["backup_dir"])
+        self.keep.setValue(int(s.get("keep_backups", 20)))
+        cp = s["counterparty_list"]
+        self.cp_path.setText(cp.get("path", ""))
+        self.cp_sheet.setText(cp.get("sheet", ""))
+        self.cp_header.setValue(int(cp.get("header_row") or 1))
+        for key, widget in self.cp_columns.items():
+            widget.setText(cp.get("columns", {}).get(key, ""))
+        for code, (name, pattern) in self.entity_fields.items():
+            cfg = s["entities"].get(code, {})
+            name.setText(cfg.get("name", ""))
+            pattern.setText(cfg.get("pos_number_pattern", ""))
+        self.quantity.setCurrentText(s.get("certificate_quantity", "LHV"))
+        self.pdf.setCurrentText(s.get("pdf_export", "none"))
+        self.coefficient.setValue(float(s.default("hhv_lhv_coefficient")))
+        self.tolerance.setValue(float(s.get("volume_tolerance", 0.001)))
+        self.product.setText(s.default("product_type"))
+        self.custody.setText(s.default("chain_of_custody"))
+        self.eu_red.setChecked(bool(s.default("eu_red_compliant")))
+        self.eec_method.setCurrentText(s.default("eec_method"))
+        for key, combo in self.yes_no.items():
+            combo.setCurrentText(s.default(key))
+        self.theme.setCurrentText(s.get("theme", "light"))
+        self.email.setText(s.get("report_email", ""))
+        self.settings_file.setText(str(s.path))
+        self.update_status()
+
+    def update_status(self) -> None:
+        state = self.state
+        if state.parties_error:
+            self.cp_status.setText(f"Not loaded: {state.parties_error}")
+        elif len(state.parties):
+            self.cp_status.setText(f"Loaded {len(state.parties)} counterparties.")
+        else:
+            self.cp_status.setText("No counterparty list loaded.")
+
+    def save(self) -> None:
+        s = self.state.settings
+        old_db, old_cp = s["database_path"], dict(s["counterparty_list"])
+        s["database_path"] = self.database.text()
+        s["template_path"] = self.template.text()
+        s["output_dir"] = self.output.text()
+        s["backup_dir"] = self.backup.text()
+        s["keep_backups"] = self.keep.value()
+        s["counterparty_list"] = {
+            "path": self.cp_path.text(), "sheet": self.cp_sheet.text().strip(),
+            "header_row": self.cp_header.value(),
+            "columns": {key: w.text().strip() for key, w in self.cp_columns.items()},
+        }
+        for code, (name, pattern) in self.entity_fields.items():
+            cfg = s["entities"].setdefault(code, {})
+            cfg["name"] = name.text().strip()
+            cfg["pos_number_pattern"] = pattern.text().strip()
+        s["certificate_quantity"] = self.quantity.currentText()
+        s["pdf_export"] = self.pdf.currentText()
+        s["volume_tolerance"] = self.tolerance.value()
+        d = s["defaults"]
+        d["hhv_lhv_coefficient"] = self.coefficient.value()
+        d["product_type"] = self.product.text().strip()
+        d["chain_of_custody"] = self.custody.text().strip()
+        d["eu_red_compliant"] = self.eu_red.isChecked()
+        d["eec_method"] = self.eec_method.currentText()
+        for key, combo in self.yes_no.items():
+            d[key] = combo.currentText()
+        theme_changed = s.get("theme") != self.theme.currentText()
+        s["theme"] = self.theme.currentText()
+        s["report_email"] = self.email.text().strip()
+        try:
+            s.save()
+        except OSError as exc:
+            QMessageBox.critical(self, "Settings", f"Settings could not be saved: {exc}")
+            return
+        if theme_changed and self.on_theme:
+            self.on_theme(s["theme"])
+        if old_db != s["database_path"] or old_cp != s["counterparty_list"]:
+            self.state.reload()
+        self.state.settings_changed.emit()
+        QMessageBox.information(self, "Settings", "Settings saved.")

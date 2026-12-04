@@ -1,0 +1,235 @@
+"""Qt table models for sheet rows and pandas frames."""
+from __future__ import annotations
+
+from datetime import datetime
+
+import pandas as pd
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
+
+from .. import schema
+from ..store import Sheet
+from ..util import fmt_date, fmt_month, is_blank, to_float
+
+SORT_ROLE = Qt.UserRole + 1
+
+
+def display(kind: str, value) -> str:
+    if is_blank(value):
+        return ""
+    if kind in (schema.DATE,):
+        return fmt_date(value)
+    if kind == schema.DATETIME:
+        return value.strftime("%d.%m.%Y %H:%M") if isinstance(value, datetime) else str(value)
+    if kind == schema.MONTH:
+        return fmt_month(value)
+    if kind == schema.NUMBER:
+        number = to_float(value)
+        if number is None:
+            return str(value)
+        text = f"{number:,.4f}".replace(",", " ").rstrip("0").rstrip(".")
+        return text
+    if kind == schema.INT:
+        return str(value)
+    return str(value)
+
+
+def sort_key(kind: str, value):
+    if is_blank(value):
+        return float("-inf") if kind != schema.TEXT and kind != schema.BOOL_TEXT else ""
+    if kind in (schema.NUMBER, schema.INT):
+        return to_float(value) if to_float(value) is not None else float("-inf")
+    if kind in (schema.DATE, schema.DATETIME, schema.MONTH):
+        return value.timestamp() if isinstance(value, datetime) else float("-inf")
+    return str(value).casefold()
+
+
+class SheetModel(QAbstractTableModel):
+    """Rows of a Sheet; optional leading checkbox column."""
+
+    def __init__(self, sheet: Sheet | None = None, checkable: bool = False, columns: list[str] | None = None):
+        super().__init__()
+        self.sheet = sheet
+        self.checkable = checkable
+        self.checked: set[int] = set()  # id() of checked rows
+        self.columns = columns or self._visible(sheet)
+
+    @staticmethod
+    def _visible(sheet: Sheet | None) -> list[str]:
+        if not sheet:
+            return []
+        return [h for h in sheet.headers if not h.startswith("_col") and h not in sheet.definition.read_only]
+
+    def set_sheet(self, sheet: Sheet | None) -> None:
+        self.beginResetModel()
+        self.sheet = sheet
+        self.columns = self._visible(sheet)
+        live = {id(r) for r in (sheet.rows if sheet else [])}
+        self.checked &= live
+        self.endResetModel()
+
+    def refresh(self) -> None:
+        self.set_sheet(self.sheet)
+
+    @property
+    def offset(self) -> int:
+        return 1 if self.checkable else 0
+
+    def rowCount(self, parent=QModelIndex()) -> int:
+        return 0 if parent.isValid() or not self.sheet else len(self.sheet.rows)
+
+    def columnCount(self, parent=QModelIndex()) -> int:
+        return 0 if parent.isValid() else len(self.columns) + self.offset
+
+    def row_at(self, row: int) -> dict:
+        return self.sheet.rows[row]
+
+    def column_name(self, column: int) -> str | None:
+        index = column - self.offset
+        return self.columns[index] if 0 <= index < len(self.columns) else None
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if role != Qt.DisplayRole:
+            return None
+        if orientation == Qt.Vertical:
+            return str(section + 1)
+        if self.checkable and section == 0:
+            return ""
+        return self.column_name(section)
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        row = self.sheet.rows[index.row()]
+        if self.checkable and index.column() == 0:
+            if role == Qt.CheckStateRole:
+                return Qt.Checked if id(row) in self.checked else Qt.Unchecked
+            if role == SORT_ROLE:
+                return 1 if id(row) in self.checked else 0
+            return None
+        name = self.column_name(index.column())
+        kind = self.sheet.type_of(name)
+        value = row.get(name)
+        if role == Qt.DisplayRole:
+            return display(kind, value)
+        if role == SORT_ROLE:
+            return sort_key(kind, value)
+        if role == Qt.TextAlignmentRole and kind in (schema.NUMBER, schema.INT):
+            return int(Qt.AlignRight | Qt.AlignVCenter)
+        if role == Qt.ToolTipRole and isinstance(value, str) and len(value) > 40:
+            return value
+        return None
+
+    def flags(self, index):
+        base = Qt.ItemIsEnabled | Qt.ItemIsSelectable
+        if self.checkable and index.column() == 0:
+            return base | Qt.ItemIsUserCheckable
+        return base
+
+    def setData(self, index, value, role=Qt.EditRole):
+        if self.checkable and index.column() == 0 and role == Qt.CheckStateRole:
+            row = self.sheet.rows[index.row()]
+            state = Qt.CheckState(value) if not isinstance(value, Qt.CheckState) else value
+            if state == Qt.Checked:
+                self.checked.add(id(row))
+            else:
+                self.checked.discard(id(row))
+            self.dataChanged.emit(index, index, [Qt.CheckStateRole])
+            return True
+        return False
+
+    def checked_rows(self) -> list[dict]:
+        return [r for r in (self.sheet.rows if self.sheet else []) if id(r) in self.checked]
+
+    def set_all_checked(self, rows: list[dict], checked: bool) -> None:
+        for r in rows:
+            (self.checked.add if checked else self.checked.discard)(id(r))
+        if self.rowCount():
+            self.dataChanged.emit(self.index(0, 0), self.index(self.rowCount() - 1, 0), [Qt.CheckStateRole])
+
+
+class FilterProxy(QSortFilterProxyModel):
+    """Text filter over all columns or one column; sorting by typed keys."""
+
+    def __init__(self):
+        super().__init__()
+        self.setSortRole(SORT_ROLE)
+        self.text = ""
+        self.column: int | None = None
+        self.extra = None  # callable(row_dict) -> bool
+
+    def set_filter(self, text: str, column: int | None) -> None:
+        self.text = text.casefold().strip()
+        self.column = column
+        self.invalidateRowsFilter()
+
+    def set_extra(self, predicate) -> None:
+        self.extra = predicate
+        self.invalidateRowsFilter()
+
+    def filterAcceptsRow(self, source_row, source_parent):
+        model = self.sourceModel()
+        if self.extra is not None and isinstance(model, SheetModel):
+            if not self.extra(model.row_at(source_row)):
+                return False
+        if not self.text:
+            return True
+        columns = [self.column] if self.column is not None else range(model.columnCount())
+        terms = self.text.split()
+        haystack = " ".join(
+            str(model.data(model.index(source_row, c), Qt.DisplayRole) or "") for c in columns).casefold()
+        return all(term in haystack for term in terms)
+
+    def lessThan(self, left, right):
+        a, b = left.data(SORT_ROLE), right.data(SORT_ROLE)
+        try:
+            return a < b
+        except TypeError:
+            return str(a) < str(b)
+
+
+class FrameModel(QAbstractTableModel):
+    """Read-only pandas DataFrame model."""
+
+    def __init__(self, frame: pd.DataFrame | None = None, formats: dict | None = None):
+        super().__init__()
+        self.frame = frame if frame is not None else pd.DataFrame()
+        self.formats = formats or {}
+
+    def set_frame(self, frame: pd.DataFrame) -> None:
+        self.beginResetModel()
+        self.frame = frame
+        self.endResetModel()
+
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.frame)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.frame.columns)
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if role != Qt.DisplayRole:
+            return None
+        if orientation == Qt.Horizontal:
+            return str(self.frame.columns[section])
+        return None
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        value = self.frame.iat[index.row(), index.column()]
+        column = self.frame.columns[index.column()]
+        if role == Qt.DisplayRole:
+            if isinstance(value, pd.Timestamp):
+                return value.strftime("%m/%Y")
+            if isinstance(value, float):
+                decimals = self.formats.get(column, 2)
+                return f"{value:,.{decimals}f}".replace(",", " ")
+            return "" if value is None or (isinstance(value, float) and pd.isna(value)) else str(value)
+        if role == Qt.TextAlignmentRole and isinstance(value, (int, float)) and not isinstance(value, bool):
+            return int(Qt.AlignRight | Qt.AlignVCenter)
+        if role == Qt.FontRole and str(self.frame.iat[index.row(), 0]) == "Total":
+            from PySide6.QtGui import QFont
+            font = QFont()
+            font.setBold(True)
+            return font
+        return None

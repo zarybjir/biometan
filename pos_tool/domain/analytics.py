@@ -1,0 +1,119 @@
+"""Overview metrics and prediction tables."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+
+import pandas as pd
+
+from ..schema import C, P, T
+from ..store import Database
+from ..util import norm_key, to_float
+from . import register
+
+
+def _tranche_frame(db: Database) -> pd.DataFrame:
+    contracts = {norm_key(r.get(C.NUMBER)): r for r in db.contracts.rows}
+    records = []
+    for row in db.tranches.rows:
+        contract = contracts.get(norm_key(row.get(T.CONTRACT)))
+        month = register.tranche_month(row)
+        records.append({
+            "month": pd.Timestamp(month) if month else pd.NaT,
+            "contract": row.get(T.CONTRACT),
+            "counterparty": contract.get(C.COUNTERPARTY) if contract else None,
+            "entity": contract.get(C.ENTITY) if contract else None,
+            "direction": register.direction(contract) or "unknown",
+            "volume": to_float(row.get(T.QUANTITY)) or 0.0,
+            "value": to_float(row.get(T.VALUE)) or 0.0,
+            "preliminary": register.is_preliminary(row),
+        })
+    columns = ["month", "contract", "counterparty", "entity", "direction", "volume", "value", "preliminary"]
+    return pd.DataFrame.from_records(records, columns=columns)
+
+
+def _in_range(frame: pd.DataFrame, start: datetime, end: datetime) -> pd.DataFrame:
+    start_m = pd.Timestamp(start.year, start.month, 1)
+    end_m = pd.Timestamp(end.year, end.month, 1)
+    return frame[(frame["month"] >= start_m) & (frame["month"] <= end_m)]
+
+
+def _months(start: datetime, end: datetime) -> pd.DatetimeIndex:
+    return pd.date_range(pd.Timestamp(start.year, start.month, 1),
+                         pd.Timestamp(end.year, end.month, 1), freq="MS")
+
+
+@dataclass
+class Overview:
+    metrics: dict[str, float]
+    monthly: pd.DataFrame
+
+
+def overview(db: Database, start: datetime, end: datetime, include_preliminary: bool = False) -> Overview:
+    frame = _in_range(_tranche_frame(db), start, end)
+    if not include_preliminary:
+        frame = frame[~frame["preliminary"]]
+    incoming, outgoing = frame[frame["direction"] == "in"], frame[frame["direction"] == "out"]
+
+    contracts = {norm_key(r.get(C.NUMBER)): r for r in db.contracts.rows}
+    pos_records = []
+    for row in db.pos.rows:
+        month = row.get(P.DELIVERY_MONTH)
+        pos_records.append({
+            "month": pd.Timestamp(month.year, month.month, 1) if month else pd.NaT,
+            "number": norm_key(row.get(P.NUMBER)),
+            "direction": register.direction(contracts.get(norm_key(row.get(P.CONTRACT)))) or "unknown",
+        })
+    pos = _in_range(pd.DataFrame.from_records(pos_records, columns=["month", "number", "direction"]), start, end)
+
+    metrics = {
+        "Incoming volume [MWh]": incoming["volume"].sum(),
+        "Outgoing volume [MWh]": outgoing["volume"].sum(),
+        "Incoming invoicing [EUR]": incoming["value"].sum(),
+        "Outgoing invoicing [EUR]": outgoing["value"].sum(),
+        "Margin [EUR]": outgoing["value"].sum() - incoming["value"].sum(),
+        "PoS received": pos[pos["direction"] == "in"]["number"].nunique(),
+        "PoS issued": pos[pos["direction"] == "out"]["number"].nunique(),
+        "Tranches in": len(incoming),
+        "Tranches out": len(outgoing),
+        "Contracts with deliveries": frame["contract"].map(norm_key).nunique(),
+        "Contracts total": len(contracts),
+    }
+
+    months = _months(start, end)
+    monthly = pd.DataFrame(index=months)
+    monthly["In [MWh]"] = incoming.groupby("month")["volume"].sum()
+    monthly["Out [MWh]"] = outgoing.groupby("month")["volume"].sum()
+    monthly["In [EUR]"] = incoming.groupby("month")["value"].sum()
+    monthly["Out [EUR]"] = outgoing.groupby("month")["value"].sum()
+    monthly["PoS in"] = pos[pos["direction"] == "in"].groupby("month")["number"].nunique()
+    monthly["PoS out"] = pos[pos["direction"] == "out"].groupby("month")["number"].nunique()
+    monthly = monthly.fillna(0)
+    monthly.index.name = "Month"
+    return Overview(metrics, monthly.reset_index())
+
+
+def prediction(db: Database, start: datetime, end: datetime, per_contract: bool = False,
+               include_real: bool = True) -> pd.DataFrame:
+    """Planned deliveries per month (preliminary and optionally real tranches)."""
+    frame = _in_range(_tranche_frame(db), start, end)
+    if not include_real:
+        frame = frame[frame["preliminary"]]
+    frame = frame.assign(
+        in_volume=frame["volume"].where(frame["direction"] == "in", 0.0),
+        out_volume=frame["volume"].where(frame["direction"] == "out", 0.0),
+        in_value=frame["value"].where(frame["direction"] == "in", 0.0),
+        out_value=frame["value"].where(frame["direction"] == "out", 0.0),
+    )
+    keys = ["month", "contract", "counterparty", "direction"] if per_contract else ["month"]
+    grouped = frame.groupby(keys, dropna=False)[["in_volume", "out_volume", "in_value", "out_value"]].sum()
+    grouped = grouped.reset_index()
+    if not per_contract:
+        grouped = pd.DataFrame({"month": _months(start, end)}).merge(grouped, on="month", how="left").fillna(0)
+    grouped["net_value"] = grouped["out_value"] - grouped["in_value"]
+    grouped = grouped.rename(columns={
+        "month": "Month", "contract": "Contract", "counterparty": "Counterparty", "direction": "Direction",
+        "in_volume": "In [MWh]", "out_volume": "Out [MWh]", "in_value": "In [EUR]",
+        "out_value": "Out [EUR]", "net_value": "Net [EUR]",
+    })
+    return grouped.sort_values(["Month"] + (["Contract"] if per_contract else [])).reset_index(drop=True)

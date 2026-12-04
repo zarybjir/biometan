@@ -1,0 +1,62 @@
+# PoS tool – biometan
+
+Desktopová aplikace (Python + PySide6) pro evidenci a převod certifikátů PoS (Proof of Sustainability)
+nad databází *Biomethane Register* (Excel, listy `Contracts`, `Tranches`, `PoS`).
+
+## Spuštění
+
+Windows: `run_pos_tool.bat` (při prvním spuštění vytvoří `.venv` a nainstaluje balíčky).
+
+Ručně:
+
+```bash
+pip install -r requirements.txt
+```
+
+```bash
+python -m pos_tool
+```
+
+Volitelně lze jako argument předat cestu k databázi: `python -m pos_tool "C:\data\Biomethane Register.xlsb"`.
+
+Po prvním spuštění se otevře karta **Settings**: zadejte cestu k databázi, složku pro certifikáty,
+counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v counterparty listu.
+
+## Karty
+
+| Karta | Funkce |
+|---|---|
+| Import | Zatím neimplementováno. |
+| Export | Výběr měsíce → příchozí tranše (nákupní smlouvy). Výběr certifikátů a objemu HHV (i částečně), cílová smlouva (výchozí `Following_Contract`), převod: nové PoS řádky, nová tranše pod prodejní smlouvou, vyplněný certifikát ze šablony. |
+| Certificates | List `PoS` 1:1 se zaškrtávacími poli, filtr, řazení, editace v panelu vpravo (Save / Refresh / Delete), generování certifikátu, kontrola proti counterparty listu. |
+| Tranches | List `Tranches` 1:1, editace, přidání, filtr, přepočet ceny ze smlouvy. |
+| Contracts | List `Contracts` 1:1, editace, přidání; vpravo plán dodávek (měsíc, objem, CI) → předběžné tranše. |
+| Overview | Objemy in/out, fakturace, počty PoS, tranší a smluv za rok nebo vlastní období; volitelně s předběžnými tranšemi. |
+| Prediction | Dodávky a peníze in/out po měsících z tranší, celkem nebo po smlouvách. |
+| Settings | Cesty, counterparty list, číslování PoS, výchozí hodnoty pro chybějící údaje, vzhled světlý/tmavý. |
+
+## Pravidla
+
+- **Cena tranše**: `Price_Base + (CI_Base − CI) × Price_Step`, hodnota `Value = Unit price × Quantity`
+  (v Excelu zůstává vzorec).
+- **Předběžné tranše** (`Preliminary = yes`) se číslují za poslední skutečnou tranší smlouvy.
+  Skutečná tranše (z exportu, později z importu) nahrazuje první předběžnou. Pokud nesedí objem,
+  aplikace se zeptá: *Ano* = nahradit, *Ne* = vložit před ni a předběžné tranše přečíslovat.
+- **Vazba certifikátů**: odchozí řádek PoS má v `Previous PoS` hodnotu `<PoS_Number>#<Line>`,
+  zdrojový řádek dostane v `Following PoS` nové číslo PoS (více hodnot odděleno `;`).
+  Nepřevedený objem = HHV řádku − HHV všech řádků, které na něj odkazují.
+- **Číslo PoS**: podle vzoru v Settings, např. `CZ{yyyy}{mm}{seq:02d}` → `CZ20261201`
+  (měsíc podle data vystavení, pořadí = další volné číslo).
+- **Certifikát**: vyplňuje se `templates/PoS_Template_4.0.xlsx` na úrovni XML, takže zůstanou
+  zaškrtávací pole a rozbalovací seznamy. Volitelně se exportuje PDF (Excel nebo LibreOffice).
+- **Ukládání**: před každým uložením se databáze zálohuje (`_backup_pos_tool` vedle databáze nebo
+  složka ze Settings). Pokud soubor mezitím změnil někdo jiný, uložení se odmítne a data se načtou znovu.
+- `.xlsx` / `.xlsm` se ukládá přímo, `.xlsb` přes Excel (balíček `xlwings`, pouze Windows).
+
+## Testy
+
+```bash
+python -m pytest -q
+```
+
+Testy používají smyšlenou databázi (`tests/fixtures.py`) se stejnými sloupci jako skutečný registr.
