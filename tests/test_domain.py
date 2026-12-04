@@ -277,7 +277,7 @@ def test_readers_agree(db_path):
     import pos_tool.store as store
     fast = Database(db_path).load()
     original = store.Database._read_calamine
-    store.Database._read_calamine = lambda self: None
+    store.Database._read_calamine = lambda self, names=None: None
     try:
         slow = Database(db_path).load()
     finally:
@@ -293,3 +293,92 @@ def test_changed_row_runs():
     assert changed_row_runs(old, new) == [(1, 1), (4, 5)]
     assert changed_row_runs(old, old[:2]) == [(2, 3)]
     assert changed_row_runs(old, old) == []
+
+
+# --------------------------------------------------------------- SQL writer
+def _fake_ace(path, sql):
+    """Execute the writer's SQL subset with openpyxl, the way the ACE provider would."""
+    import re
+    from datetime import datetime as dt
+    token = re.compile(r"NULL|TRUE|FALSE|#[^#]*#|'(?:[^']|'')*'|-?[0-9.eE+-]+")
+
+    def value(text):
+        if text == "NULL":
+            return None
+        if text in ("TRUE", "FALSE"):
+            return text == "TRUE"
+        if text.startswith("#"):
+            body = text.strip("#")
+            return dt.strptime(body, "%Y-%m-%d %H:%M:%S" if " " in body else "%Y-%m-%d")
+        if text.startswith("'"):
+            return text[1:-1].replace("''", "'")
+        return float(text) if any(c in text for c in ".eE") else int(text)
+
+    wb = openpyxl.load_workbook(path)
+    for statement in sql:
+        m = re.match(r"UPDATE \[(.+)\$A(\d+):[A-Z]+\d+\] SET (.*)$", statement)
+        if m:
+            ws, row = wb[m.group(1)], int(m.group(2))
+            for col, lit in re.findall(r"F(\d+)=(" + token.pattern + ")", m.group(3)):
+                ws.cell(row=row, column=int(col)).value = value(lit)
+            continue
+        m = re.match(r"INSERT INTO \[(.+)\$A\d+:[A-Z]+\] \((.*)\) VALUES \((.*)\)$", statement)
+        assert m, statement
+        ws = wb[m.group(1)]
+        row = ws.max_row + 1
+        cols = [int(c) for c in re.findall(r"F(\d+)", m.group(2))]
+        for col, lit in zip(cols, token.findall(m.group(3))):
+            ws.cell(row=row, column=col).value = value(lit)
+    wb.save(path)
+
+
+def test_sql_statements_only_changed_cells():
+    from pos_tool.sqlwriter import SheetChange, literal, statements
+    change = SheetChange("PoS", 3, [0, 1, 2], {2}, [("a", 1, 5), ("b", 2, 5)],
+                         [("a", 7, 9), ("c", 2, 5), ("d", None, 1)], [2, 4])
+    assert statements(change) == [
+        "UPDATE [PoS$A2:C2] SET F2=7",
+        "UPDATE [PoS$A4:C4] SET F1='c'",
+        "INSERT INTO [PoS$A2:C] (F1, F3) VALUES ('d', 1)"]
+    assert literal("O'Neil") == "'O''Neil'"
+    assert literal(datetime(2026, 3, 1)) == "#2026-03-01 00:00:00#"
+    assert literal(float("nan")) == "NULL"
+
+
+def test_save_with_sql(db_path, monkeypatch):
+    from pos_tool import sqlwriter
+    executed = []
+    monkeypatch.setattr(sqlwriter, "execute", lambda path, sql: (executed.extend(sql), _fake_ace(path, sql)))
+    db = Database(db_path).load()
+    first = db.pos.rows[0]
+    first[P.FOLLOWING] = "CZ20260399"
+    db.save(method="sql")
+    assert db.save_method == "sql" and len(executed) == 1 and executed[0].startswith("UPDATE [PoS$A2:")
+    # new and deleted rows
+    executed.clear()
+    new = dict(db.tranches.rows[0]); new[T.NUMBER] = 99
+    db.tranches.rows.append(new)
+    db.pos.rows.pop()
+    db.save(method="sql")
+    again = Database(db_path).load()
+    assert len(again.pos.rows) == len(db.pos.rows)
+    assert again.pos.rows[0][P.FOLLOWING] == "CZ20260399"
+    assert any(r[T.NUMBER] == 99 for r in again.tranches.rows)
+    assert db.changed_sheets() == []
+
+
+def test_sql_failure_restores_file_and_falls_back(db_path, monkeypatch):
+    from pos_tool import sqlwriter
+
+    def broken(path, sql):
+        _fake_ace(path, ["UPDATE [PoS$A2:C2] SET F1='garbage'"])
+        raise RuntimeError("Data type mismatch")
+    monkeypatch.setattr(sqlwriter, "execute", broken)
+    db = Database(db_path).load()
+    original_number = db.pos.rows[0][P.NUMBER]
+    db.pos.rows[1][P.FOLLOWING] = "X"
+    monkeypatch.setattr(Database, "writers", lambda self, method="auto": ["sql", "openpyxl"])
+    db.save()
+    assert db.save_method == "openpyxl" and "Data type mismatch" in db.save_note
+    again = Database(db_path).load()
+    assert again.pos.rows[0][P.NUMBER] == original_number and again.pos.rows[1][P.FOLLOWING] == "X"

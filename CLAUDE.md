@@ -45,6 +45,10 @@ Zadání a popis karet: `README.md`.
   `#` odkazů se berou jako plně převedené.
 - Entita (vzor čísla PoS) se hledá tolerantně (`transfer.resolve_entity_code`): kód nebo název,
   pořadí cílová smlouva → nákupní smlouva → `default_entity`.
+- Pořadí zapisovačů v `Database.writers()`: `sql` (ACE OLEDB, `sqlwriter.py`, jen změněné buňky,
+  HDR=NO a adresace `[List$A{r}:X{r}]`, pozice z `Sheet.row_numbers`) → `excel` → `openpyxl`.
+  SQL zápis se ověřuje zpětným čtením (`_verify`); při chybě se soubor obnoví ze zálohy a zkusí
+  se další zapisovač. Testy SQL běží přes falešný ovladač `_fake_ace` v `tests/test_domain.py`.
 - Ukládají se jen změněné listy (porovnání se `snapshot` z načtení); přes Excel jen změněné
   řádky, blokově, s vypnutým přepočtem. openpyxl vždy přepisuje celý soubor (pomalé).
 - Zápis `.xlsb` přes xlwings jde do sešitu otevřeného v Excelu, pokud existuje; `Database.save`
@@ -70,4 +74,4 @@ Zadání a popis karet: `README.md`.
 
 - Karta Import (načítání příchozích PoS z dokumentů) zatím není implementovaná.
 - Formát counterparty listu není známý; mapování sloupců je v Settings.
-- Zápis do `.xlsb` přes xlwings není otestovaný na reálném Excelu.
+- Zápis do `.xlsb` přes xlwings ani SQL přes ACE OLEDB nejsou otestované na reálném Windows/Office.

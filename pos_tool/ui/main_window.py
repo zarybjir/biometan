@@ -156,7 +156,9 @@ class MainWindow(QMainWindow):
         text = (f"{db.path}  |  contracts {len(db.contracts.rows)}, tranches {len(db.tranches.rows)}, "
                 f"PoS lines {len(db.pos.rows)}  |  loaded in {db.load_seconds:.1f} s")
         if db.save_seconds:
-            text += f", last save {db.save_seconds:.1f} s"
+            text += f", last save {db.save_seconds:.1f} s ({db.save_method})"
+        if db.save_note:
+            text += f"  |  fallback used: {db.save_note[:200]}"
         if self.state.parties_error:
             text += f"  |  counterparty list: {self.state.parties_error}"
         self.status.setText(text)

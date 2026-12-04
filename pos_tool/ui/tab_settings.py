@@ -73,6 +73,12 @@ class SettingsTab(QWidget):
         self.keep = QSpinBox()
         self.keep.setRange(0, 1000)
         self.keep.setMaximumWidth(120)
+        self.save_method = QComboBox()
+        self.save_method.addItems(["auto", "sql", "excel", "openpyxl"])
+        self.save_method.setToolTip(
+            "auto: SQL (changed cells only, Excel not started); Excel when the database is open in Excel.\n"
+            "sql: ACE OLEDB provider (part of Office).\nexcel: through Excel (xlwings).\n"
+            "openpyxl: rewrites the whole file, .xlsx only.")
         f.addRow("Database (Biomethane Register):", self.database)
         self.db_status = QLabel()
         self.db_status.setWordWrap(True)
@@ -90,6 +96,7 @@ class SettingsTab(QWidget):
         f.addRow("Output folder for certificates:", self.output)
         f.addRow("Backup folder:", self.backup)
         f.addRow("Backups to keep:", self.keep)
+        f.addRow("Save method:", self.save_method)
         hint = QLabel("Without a backup folder, backups go to '_backup_pos_tool' next to the database. "
                       "Saving .xlsb needs Excel and xlwings; .xlsx/.xlsm is saved directly.")
         hint.setObjectName("muted")
@@ -242,6 +249,7 @@ class SettingsTab(QWidget):
         self.output.setText(s["output_dir"])
         self.backup.setText(s["backup_dir"])
         self.keep.setValue(int(s.get("keep_backups", 20)))
+        self.save_method.setCurrentText(s.get("save_method", "auto"))
         cp = s["counterparty_list"]
         self.cp_path.setText(cp.get("path", ""))
         self.cp_sheet.setText(cp.get("sheet", ""))
@@ -337,6 +345,7 @@ class SettingsTab(QWidget):
         s["default_entity"] = self.default_entity.currentText().strip()
         s["certificate_quantity"] = self.quantity.currentText()
         s["pdf_export"] = self.pdf.currentText()
+        s["save_method"] = self.save_method.currentText()
         s["volume_tolerance"] = self.tolerance.value()
         d = s["defaults"]
         d["hhv_lhv_coefficient"] = self.coefficient.value()

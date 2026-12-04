@@ -19,6 +19,7 @@ DEFAULTS: dict = {
     "output_dir": "",
     "backup_dir": "",
     "keep_backups": 20,
+    "save_method": "auto",           # auto | sql | excel | openpyxl
     "theme": "light",
     "report_email": "",
     "pdf_export": "none",            # none | excel | libreoffice

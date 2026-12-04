@@ -6,3 +6,5 @@ pandas>=2.0
 python-calamine>=0.2
 # Saving an .xlsb database and PDF export through Excel (Windows only):
 xlwings>=0.30; sys_platform == "win32"
+# Saving with SQL through the ACE OLEDB provider (Windows only):
+pywin32>=306; sys_platform == "win32"

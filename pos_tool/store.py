@@ -89,6 +89,19 @@ def changed_row_runs(old: list[tuple], new: list[tuple]) -> list[tuple[int, int]
     return runs
 
 
+def _comparable(value):
+    """Normalise a cell value for read-back comparison (Excel stores numbers as doubles)."""
+    if isinstance(value, bool) or value is None:
+        return value
+    if isinstance(value, (int, float)):
+        return round(float(value), 9)
+    if isinstance(value, datetime):
+        return value.replace(microsecond=0)
+    if isinstance(value, str):
+        return value.strip() or None
+    return value
+
+
 def column_letter(index: int) -> str:
     """1-based column index -> Excel letter."""
     letters = ""
@@ -105,6 +118,8 @@ class Sheet:
         self.rows = rows
         self.header_row = 1  # Excel row number of the header
         self.data_end = 1 + len(rows)  # Excel row of the last data row in the file (load / last save)
+        self.row_numbers: list[int] = list(range(2, 2 + len(rows)))  # Excel row of each loaded row
+        self.file_name = definition.name  # name of the sheet in the workbook
 
     @property
     def name(self) -> str:
@@ -169,6 +184,7 @@ def _rows_from_matrix(definition: SheetDef, matrix: list[list]) -> Sheet:
             f"Sheet '{definition.name}' is missing columns: {', '.join(missing)}.\n"
             f"Header row {header_index + 1} contains: {found}")
     rows = []
+    row_numbers = []
     data_end = header_index + 1
     for offset, raw in enumerate(matrix[header_index + 1:]):
         values = list(raw) + [None] * (len(headers) - len(raw))
@@ -178,9 +194,11 @@ def _rows_from_matrix(definition: SheetDef, matrix: list[list]) -> Sheet:
         data_end = header_index + 2 + offset
         row = {h: coerce(definition.type_of(h), values[i]) for i, h in enumerate(headers)}
         rows.append(row)
+        row_numbers.append(header_index + 2 + offset)
     sheet = Sheet(definition, headers, rows)
     sheet.header_row = header_index + 1
     sheet.data_end = data_end
+    sheet.row_numbers = row_numbers
     _recompute(sheet)
     return sheet
 
@@ -206,6 +224,9 @@ class Database:
         self.snapshot: dict[str, list[tuple]] = {}   # row values per sheet at load/save
         self.load_seconds = 0.0
         self.save_seconds = 0.0
+        self.save_method = ""        # writer used by the last save
+        self.save_note = ""          # e.g. why a fallback writer was used
+        self._actual: dict[str, str] = {}   # schema sheet name -> name in the workbook
 
     # ------------------------------------------------------------------ load
     def load(self) -> "Database":
@@ -225,12 +246,14 @@ class Database:
         if matrices is None:
             matrices = self._read_xlsb() if suffix == ".xlsb" else self._read_openpyxl()
         self.sheets = {name: _rows_from_matrix(d, matrices[name]) for name, d in schema.SHEETS.items()}
+        for name, sheet in self.sheets.items():
+            sheet.file_name = self._actual.get(name, name)
         self.loaded_mtime = self.path.stat().st_mtime
         self.snapshot = {name: _fingerprint(sheet) for name, sheet in self.sheets.items()}
         self.load_seconds = time.perf_counter() - started
         return self
 
-    def _read_calamine(self) -> dict[str, list[list]] | None:
+    def _read_calamine(self, names=None) -> dict[str, list[list]] | None:
         """Fast reader (Rust) for .xlsb/.xlsx/.xlsm; None when the package is missing."""
         try:
             from python_calamine import CalamineWorkbook
@@ -239,8 +262,9 @@ class Database:
         workbook = CalamineWorkbook.from_path(str(self.path))
         try:
             out = {}
-            for name in schema.SHEETS:
+            for name in names or schema.SHEETS:
                 actual = _match_sheet(name, workbook.sheet_names, self.path.name)
+                self._actual[name] = actual
                 out[name] = workbook.get_sheet_by_name(actual).to_python(skip_empty_area=False)
             return out
         finally:
@@ -255,6 +279,7 @@ class Database:
             out = {}
             for name in schema.SHEETS:
                 actual = _match_sheet(name, workbook.sheetnames, self.path.name)
+                self._actual[name] = actual
                 out[name] = [list(r) for r in workbook[actual].iter_rows(values_only=True)]
             return out
         finally:
@@ -269,6 +294,7 @@ class Database:
         with open_workbook(str(self.path)) as workbook:
             for name in schema.SHEETS:
                 actual = _match_sheet(name, workbook.sheets, self.path.name)
+                self._actual[name] = actual
                 matrix = []
                 with workbook.get_sheet(actual) as sheet:
                     for row in sheet.rows():
@@ -299,26 +325,32 @@ class Database:
         return (self.loaded_mtime is not None and self.path.exists()
                 and abs(self.path.stat().st_mtime - self.loaded_mtime) > 1e-6)
 
-    def use_excel(self) -> bool:
-        """Write through Excel when available (always for .xlsb).
+    def excel_has_it_open(self) -> bool:
+        """Excel keeps a lock file ~$name next to an open workbook."""
+        return self.path.with_name("~$" + self.path.name[2:]).exists() or \
+            self.path.with_name("~$" + self.path.name).exists()
 
-        Excel writes only the changed rows and keeps every workbook feature; openpyxl
-        rewrites the whole file and is used where Excel is not installed."""
-        if self.path.suffix.lower() == ".xlsb":
-            return True
-        if os.environ.get("POS_TOOL_WRITER") == "openpyxl" or not sys.platform.startswith("win"):
-            return False
-        try:
-            import xlwings  # noqa: F401
-        except ImportError:
-            return False
-        return True
+    def writers(self, method: str = "auto") -> list[str]:
+        """Writers to try, in order.
+
+        sql      - ACE OLEDB: only changed cells, Excel is not started (Windows + Office/ACE)
+        excel    - xlwings: changed rows through Excel; used when the file is open in Excel
+        openpyxl - rewrites the whole file; .xlsx/.xlsm only, works everywhere"""
+        method = (os.environ.get("POS_TOOL_WRITER") or method or "auto").lower()
+        if method != "auto":
+            return [method]
+        xlsb = self.path.suffix.lower() == ".xlsb"
+        if not sys.platform.startswith("win"):
+            return [] if xlsb else ["openpyxl"]
+        order = ["excel", "sql"] if self.excel_has_it_open() else ["sql", "excel"]
+        return order if xlsb else order + ["openpyxl"]
 
     def changed_sheets(self) -> list[str]:
         return [name for name, sheet in self.sheets.items()
                 if self.snapshot.get(name) != _fingerprint(sheet)]
 
-    def save(self, backup_dir: str | None = None, keep_backups: int = 20, force: bool = False) -> None:
+    def save(self, backup_dir: str | None = None, keep_backups: int = 20, force: bool = False,
+             method: str = "auto") -> None:
         if not force and self.changed_on_disk():
             raise ConflictError(
                 "The database file was changed by someone else after it was loaded. "
@@ -330,24 +362,44 @@ class Database:
         if not changed:
             self.save_seconds = 0.0
             return
-        if backup_dir:
-            self._backup(Path(backup_dir), keep_backups)
+        backup = self._backup(Path(backup_dir), keep_backups) if backup_dir else None
         before = self.path.stat().st_mtime
-        if self.use_excel():
-            self._write_xlwings(changed)
-        else:
-            self._write_openpyxl(changed)
+        writers = self.writers(method)
+        if not writers:
+            raise StoreError("Saving an .xlsb database needs Windows with Microsoft Excel or the "
+                             "Microsoft Access Database Engine. Alternatively save the database as .xlsx.")
+        notes = []
+        for index, writer in enumerate(writers):
+            try:
+                if writer == "sql":
+                    self._write_sql(changed, backup)
+                elif writer == "excel":
+                    self._write_xlwings(changed)
+                elif writer == "openpyxl":
+                    self._write_openpyxl(changed)
+                else:
+                    raise StoreError(f"Unknown save method: {writer}")
+                self.save_method = writer
+                break
+            except Exception as exc:
+                if index == len(writers) - 1 or isinstance(exc, ConflictError):
+                    raise
+                notes.append(f"{writer}: {exc}")
+        self.save_note = "; ".join(notes)
         after = self.path.stat().st_mtime
         if after == before:
             raise StoreError("The database file was not written (the modification time did not change). "
                              "Check that the file is not open read-only and that you can write to the folder.")
         self.loaded_mtime = after
         for name in changed:
-            self.snapshot[name] = _fingerprint(self.sheets[name])
-            self.sheets[name].data_end = self.sheets[name].header_row + len(self.sheets[name].rows)
+            sheet = self.sheets[name]
+            self.snapshot[name] = _fingerprint(sheet)
+            if self.save_method != "sql":   # sql refreshes positions from the file itself
+                sheet.data_end = sheet.header_row + len(sheet.rows)
+                sheet.row_numbers = list(range(sheet.header_row + 1, sheet.data_end + 1))
         self.save_seconds = time.perf_counter() - started
 
-    def _backup(self, folder: Path, keep: int) -> None:
+    def _backup(self, folder: Path, keep: int) -> Path:
         folder.mkdir(parents=True, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         target = folder / f"{self.path.stem}_{stamp}{self.path.suffix}"
@@ -358,6 +410,59 @@ class Database:
                 old.unlink()
             except OSError:
                 pass
+        return target
+
+    def _write_sql(self, names: list[str], backup: Path | None) -> None:
+        """Changed cells only, through ACE OLEDB. Verified by reading the sheets back."""
+        from . import sqlwriter
+        plans = {}
+        for name in names:
+            sheet = self.sheets[name]
+            old = self.snapshot.get(name, [])
+            if len(sheet.row_numbers) != len(old):
+                raise StoreError(f"Row positions of sheet '{name}' are unknown.")
+            definition = sheet.definition
+            change = sqlwriter.SheetChange(
+                sheet_name=sheet.file_name, width=len(sheet.headers),
+                writable=[i for i, h in enumerate(sheet.headers)
+                          if h not in definition.read_only and not h.startswith("_col")],
+                formulas={i for i, h in enumerate(sheet.headers) if h in definition.formulas},
+                old_rows=old, new_rows=_fingerprint(sheet), row_numbers=sheet.row_numbers)
+            plans[name] = sqlwriter.statements(change)
+        safety = backup
+        if safety is None:
+            safety = self.path.with_name(f"~tmp_{self.path.name}")
+            shutil.copy2(self.path, safety)
+        try:
+            sqlwriter.execute(str(self.path), [sql for name in names for sql in plans[name]])
+            self._verify(names)
+        except sqlwriter.SqlWriterUnavailable:
+            raise
+        except Exception:
+            shutil.copy2(safety, self.path)     # undo a partial write, then let the next writer try
+            raise
+        finally:
+            if backup is None and safety.exists():
+                safety.unlink()
+
+    def _verify(self, names: list[str]) -> None:
+        """Read the written sheets back; compare everything except formula columns."""
+        matrices = self._read_calamine(names)
+        if matrices is None:
+            matrices = self._read_xlsb() if self.path.suffix.lower() == ".xlsb" else self._read_openpyxl()
+        for name in names:
+            sheet = self.sheets[name]
+            written = _rows_from_matrix(sheet.definition, matrices[name])
+            skip = set(sheet.definition.formulas) | set(sheet.definition.read_only)
+            columns = [h for h in sheet.headers if h not in skip and not h.startswith("_col")]
+            mine = [tuple(_comparable(row.get(h)) for h in columns) for row in sheet.rows]
+            theirs = [tuple(_comparable(row.get(h)) for h in columns) for row in written.rows]
+            if mine != theirs:
+                bad = next((i for i, (a, b) in enumerate(zip(mine, theirs)) if a != b), min(len(mine), len(theirs)))
+                raise StoreError(f"Sheet '{name}' does not contain the expected data after saving "
+                                 f"(first difference in data row {bad + 1}).")
+            sheet.row_numbers = written.row_numbers
+            sheet.data_end = written.data_end
 
     def _cell_plan(self, sheet: Sheet):
         """Yield (excel_row, excel_col, value) for every writable cell."""

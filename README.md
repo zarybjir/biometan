@@ -59,6 +59,15 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
   složka ze Settings). Pokud soubor mezitím změnil někdo jiný, uložení se odmítne a data se načtou znovu.
 - `.xlsx` / `.xlsm` se ukládá přímo, `.xlsb` přes Excel (balíček `xlwings`, pouze Windows). Je-li databáze
   otevřená v Excelu, zapíše se do otevřeného sešitu a uloží. Po uložení se kontroluje, že se soubor změnil.
+- **Ukládání SQL dotazy** (výchozí, Settings → Save method = `auto`): databáze se otevře jako
+  databáze přes ovladač Microsoft ACE OLEDB (součást Office) a zapíšou se jen změněné buňky
+  (`UPDATE [PoS$A15:BA15] SET F7='…'`), nové řádky `INSERT`em. Excel se nespouští. Po zápisu se
+  listy načtou zpět a porovnají; při chybě se soubor vrátí ze zálohy a použije se zápis přes Excel.
+  Je-li databáze otevřená v Excelu, zapisuje se rovnou přes Excel. Omezení: nový řádek tranše dostane
+  ve sloupci `Value [EUR]` hodnotu místo vzorce, smazaný řádek zůstane v listu prázdný.
+  Ovladač musí mít stejnou bitovou verzi jako Python (64bit). Když chybí, ve stavovém řádku je
+  „fallback used“ a ukládá se přes Excel; doinstalovat jde „Microsoft Access Database Engine 2016
+  Redistributable“ (x64).
 - **Rychlost**: čtení přes `python-calamine` (cca 5× rychlejší než openpyxl). Ukládají se jen změněné
   listy a přes Excel jen změněné řádky. Bez Excelu (openpyxl) se `.xlsx` přepisuje celý, což je u velké
   databáze pomalé. Doba načtení a posledního uložení je ve stavovém řádku.

@@ -52,7 +52,8 @@ class AppState(QObject):
         if self.db is None:
             return False
         try:
-            self.db.save(self.settings.backup_dir(), int(self.settings.get("keep_backups", 20)))
+            self.db.save(self.settings.backup_dir(), int(self.settings.get("keep_backups", 20)),
+                         method=self.settings.get("save_method", "auto"))
         except ConflictError as exc:
             QMessageBox.warning(parent, "Database changed", f"{exc}\n\nThe data will be reloaded.")
             self.reload()
