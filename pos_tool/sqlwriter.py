@@ -68,14 +68,22 @@ class SheetChange:
     next_row: int = 0               # first free Excel row below the data (0: after the last old row)
 
 
+def _cell(table: str, column: int, excel_row: int, value) -> str:
+    """One cell as a one-cell range: the driver cannot trim it (with whole-row ranges it drops
+    empty columns at the end and then does not know e.g. F48)."""
+    ref = f"{column_letter(column + 1)}{excel_row}"
+    return f"UPDATE [{table}${ref}:{ref}] SET F1={literal(value)}"
+
+
 def statements(change: SheetChange) -> list:
     """SQL statements that turn old_rows into new_rows in the file.
 
-    An item is a statement or a tuple of alternatives tried in order (new rows: UPDATE of the
-    free row below the data, else INSERT; drivers differ in what they accept)."""
+    An item is a statement, or a tuple of alternatives tried in order; an alternative is a
+    statement or a list of statements (new rows: cell updates of the free row below the data,
+    else one INSERT; drivers differ in what they accept)."""
     last = column_letter(change.width)
     table = change.sheet_name.replace("]", "")
-    out: list[str] = []
+    out: list = []
     old, new = change.old_rows, change.new_rows
     for i in range(max(len(old), len(new))):
         if i < len(old):
@@ -83,22 +91,23 @@ def statements(change: SheetChange) -> list:
             before = old[i]
             after = new[i] if i < len(new) else (None,) * change.width
             removed = i >= len(new)     # a removed row is emptied, its formula cells too
-            sets = [f"F{c + 1}={literal(after[c])}" for c in change.writable
-                    if (removed or c not in change.formulas) and (removed or before[c] != after[c])]
-            if sets:
-                out.append(f"UPDATE [{table}${'A'}{excel_row}:{last}{excel_row}] SET {', '.join(sets)}")
+            for c in change.writable:
+                if removed:
+                    if before[c] is not None or c in change.formulas:
+                        out.append(_cell(table, c, excel_row, None))
+                elif c not in change.formulas and before[c] != after[c]:
+                    out.append(_cell(table, c, excel_row, after[c]))
         else:
             row = new[i]
             columns = [c for c in change.writable if row[c] is not None]
             if not columns:
                 continue
-            names = ", ".join(f"F{c + 1}" for c in columns)
-            values = ", ".join(literal(row[c]) for c in columns)
             start = change.next_row or ((change.row_numbers[-1] + 1) if change.row_numbers else 2)
             excel_row = start + i - len(old)
-            sets = ", ".join(f"F{c + 1}={literal(row[c])}" for c in columns)
+            names = ", ".join(f"F{c + 1}" for c in columns)
+            values = ", ".join(literal(row[c]) for c in columns)
             out.append((
-                f"UPDATE [{table}$A{excel_row}:{last}{excel_row}] SET {sets}",
+                [_cell(table, c, excel_row, row[c]) for c in columns],
                 f"INSERT INTO [{table}$A1:{last}1048576] ({names}) VALUES ({values})",
                 f"INSERT INTO [{table}$] ({names}) VALUES ({values})",
             ))
@@ -139,9 +148,11 @@ def execute(path: str, sql: list) -> None:  # pragma: no cover - needs Windows w
         for item in sql:
             alternatives = item if isinstance(item, tuple) else (item,)
             errors = []
-            for statement in alternatives:
+            for alternative in alternatives:
+                group = alternative if isinstance(alternative, list) else [alternative]
                 try:
-                    connection.Execute(statement)
+                    for statement in group:
+                        connection.Execute(statement)
                     break
                 except Exception as exc:
                     errors.append(f"{statement[:200]}\n  -> {_short(exc)}")

@@ -602,10 +602,7 @@ class Database:
             except Exception:
                 pass
             if own_app is not None:
-                try:
-                    book.close()
-                finally:
-                    own_app.quit()
+                book.close()          # the hidden Excel keeps running for the next save
 
     def _xlwings_book(self, xw):  # pragma: no cover - needs Excel on Windows
         """The workbook if it is already open in Excel, otherwise open it in a hidden instance."""
@@ -625,10 +622,6 @@ class Database:
                     return book, None
         if same_name is not None:
             return same_name, None
-        app = xw.App(visible=False, add_book=False)
-        app.display_alerts = False
-        try:
-            return app.books.open(str(self.path), update_links=False), app
-        except Exception:
-            app.quit()
-            raise
+        from .certificate import _excel_app   # one hidden Excel shared with PDF export
+        app = _excel_app()
+        return app.books.open(str(self.path), update_links=False), app

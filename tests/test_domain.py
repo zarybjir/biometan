@@ -323,21 +323,28 @@ def _fake_ace(path, sql):
 
     wb = openpyxl.load_workbook(path)
     for item in sql:
-        statement = item[0] if isinstance(item, tuple) else item   # first alternative
-        m = re.match(r"UPDATE \[(.+)\$A(\d+):[A-Z]+\d+\] SET (.*)$", statement)
-        if m:
-            ws, row = wb[m.group(1)], int(m.group(2))
-            for col, lit in re.findall(r"F(\d+)=(" + token.pattern + ")", m.group(3)):
-                ws.cell(row=row, column=int(col)).value = value(lit)
-            continue
-        m = re.match(r"INSERT INTO \[(.+)\$A\d+:[A-Z]+\] \((.*)\) VALUES \((.*)\)$", statement)
-        assert m, statement
-        ws = wb[m.group(1)]
-        row = ws.max_row + 1
-        cols = [int(c) for c in re.findall(r"F(\d+)", m.group(2))]
-        for col, lit in zip(cols, token.findall(m.group(3))):
-            ws.cell(row=row, column=col).value = value(lit)
+        first = item[0] if isinstance(item, tuple) else item       # first alternative
+        for statement in (first if isinstance(first, list) else [first]):
+            _fake_statement(wb, statement, token, value)
     wb.save(path)
+
+
+def _fake_statement(wb, statement, token, value):
+    import re
+    from openpyxl.utils import column_index_from_string
+    m = re.match(r"UPDATE \[(.+)\$([A-Z]+)(\d+):[A-Z]+\d+\] SET (.*)$", statement)
+    if m:
+        ws, first_col, row = wb[m.group(1)], column_index_from_string(m.group(2)), int(m.group(3))
+        for col, lit in re.findall(r"F(\d+)=(" + token.pattern + ")", m.group(4)):
+            ws.cell(row=row, column=first_col + int(col) - 1).value = value(lit)
+        return
+    m = re.match(r"INSERT INTO \[(.+)\$(?:A\d+:[A-Z]+\d+)?\] \((.*)\) VALUES \((.*)\)$", statement)
+    assert m, statement
+    ws = wb[m.group(1)]
+    row = ws.max_row + 1
+    cols = [int(c) for c in re.findall(r"F(\d+)", m.group(2))]
+    for col, lit in zip(cols, token.findall(m.group(3))):
+        ws.cell(row=row, column=col).value = value(lit)
 
 
 def test_sql_statements_only_changed_cells():
@@ -345,9 +352,9 @@ def test_sql_statements_only_changed_cells():
     change = SheetChange("PoS", 3, [0, 1, 2], {2}, [("a", 1, 5), ("b", 2, 5)],
                          [("a", 7, 9), ("c", 2, 5), ("d", None, 1)], [2, 4])
     assert statements(change) == [
-        "UPDATE [PoS$A2:C2] SET F2=7",
-        "UPDATE [PoS$A4:C4] SET F1='c'",
-        ("UPDATE [PoS$A5:C5] SET F1='d', F3=1",
+        "UPDATE [PoS$B2:B2] SET F1=7",
+        "UPDATE [PoS$A4:A4] SET F1='c'",
+        (["UPDATE [PoS$A5:A5] SET F1='d'", "UPDATE [PoS$C5:C5] SET F1=1"],
          "INSERT INTO [PoS$A1:C1048576] (F1, F3) VALUES ('d', 1)",
          "INSERT INTO [PoS$] (F1, F3) VALUES ('d', 1)")]
     assert literal("O'Neil") == "'O''Neil'"
@@ -363,7 +370,7 @@ def test_save_with_sql(db_path, monkeypatch):
     first = db.pos.rows[0]
     first[P.FOLLOWING] = "CZ20260399"
     db.save(method="sql")
-    assert db.save_method == "sql" and len(executed) == 1 and executed[0].startswith("UPDATE [PoS$A2:")
+    assert db.save_method == "sql" and len(executed) == 1 and executed[0].startswith("UPDATE [PoS$")
     # new and deleted rows
     executed.clear()
     new = dict(db.tranches.rows[0]); new[T.NUMBER] = 99
