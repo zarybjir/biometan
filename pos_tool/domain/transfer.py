@@ -286,23 +286,33 @@ class TrancheFromPos:
     lines: list[dict]
     tranche: dict | None = None
     action: str = ""
+    months: list = field(default_factory=list)
+
+
+def _line_month(line: dict) -> datetime | None:
+    month = line.get(P.DELIVERY_MONTH) or line.get(P.ISSUANCE)
+    return datetime(month.year, month.month, 1) if month else None
 
 
 def group_lines_for_tranches(db: Database, lines: list[dict]) -> list[TrancheFromPos]:
-    groups: "OrderedDict[tuple, TrancheFromPos]" = OrderedDict()
+    """One group per contract. Month = latest Delivery_Month of the lines
+    (Date_of_issuance when Delivery_Month is empty)."""
+    groups: "OrderedDict[str, TrancheFromPos]" = OrderedDict()
     for line in lines:
-        month = line.get(P.DELIVERY_MONTH)
-        month = datetime(month.year, month.month, 1) if month else None
-        key = (norm_key(line.get(P.CONTRACT)), month)
+        key = norm_key(line.get(P.CONTRACT))
         if key not in groups:
-            groups[key] = TrancheFromPos(to_text(line.get(P.CONTRACT)) or "", month, [])
+            groups[key] = TrancheFromPos(to_text(line.get(P.CONTRACT)) or "", None, [])
         groups[key].lines.append(line)
+    for group in groups.values():
+        months = [m for m in (_line_month(r) for r in group.lines) if m]
+        group.month = max(months) if months else None
+        group.months = sorted(set(months))
     return list(groups.values())
 
 
 def create_tranches_from_pos(db: Database, settings: Settings, lines: list[dict],
                              decide: register.ReplaceDecision | None = None) -> list[TrancheFromPos]:
-    """One real tranche per contract and delivery month of the given PoS lines.
+    """One real tranche per contract of the given PoS lines.
 
     Quantity = sum of HHV, CI = HHV weighted average, delivery date = latest date of issuance.
     The lines get the new tranche number. Preliminary tranches are consumed as in the export."""
@@ -315,7 +325,8 @@ def create_tranches_from_pos(db: Database, settings: Settings, lines: list[dict]
         if contract is None:
             raise TransferError(f"Contract '{group.contract}' is not in Contracts.")
         if group.month is None:
-            raise TransferError(f"Lines of contract {group.contract} have no Delivery_Month.")
+            raise TransferError(f"Lines of contract {group.contract} have neither Delivery_Month "
+                                "nor Date_of_issuance.")
     for group in groups:
         contract = register.find_contract(db, group.contract)
         volumes = [(line_hhv(r, coefficient), to_float(r.get(P.CI))) for r in group.lines]

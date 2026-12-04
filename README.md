@@ -45,8 +45,9 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
 - **Vazba certifikátů**: odchozí řádek PoS má v `Previous PoS` hodnotu `<PoS_Number>#<Line>`,
   zdrojový řádek dostane v `Following PoS` nové číslo PoS (více hodnot odděleno `;`).
   Nepřevedený objem = HHV řádku − HHV všech řádků, které na něj odkazují.
-- **Tranše z PoS** (Certificates → Create tranche): jedna tranše za smlouvu a měsíc dodávky označených
-  řádků; objem = součet HHV, CI = vážený průměr podle HHV, datum dodávky = nejpozdější datum vystavení.
+- **Tranše z PoS** (Certificates → Create tranche): jedna tranše za každou smlouvu označených
+  řádků; objem = součet HHV, CI = vážený průměr podle HHV, měsíc = nejpozdější Delivery_Month
+  (jinak měsíc vystavení), datum dodávky = nejpozdější datum vystavení.
   Předběžné tranše se nahrazují stejně jako u exportu, řádky dostanou číslo nové tranše.
 - **Entita pro odchozí PoS**: `Entity` cílové smlouvy, jinak nákupní smlouvy, jinak výchozí entita ze Settings.
   Kód se porovnává bez ohledu na velikost písmen, mezery a interpunkci; uznává se i název entity.

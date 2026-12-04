@@ -238,3 +238,14 @@ def test_tranche_from_pos(db_path, settings):
     assert tranche[T.UNIT_PRICE] == register.unit_price(register.find_contract(db, "B-001"), -72.84)
     assert all(line[P.TRANCHE] == 1 for line in lines)
     assert [t[T.NUMBER] for t in register.tranches_of(db, "B-001", preliminary=True)] == [2]
+
+
+def test_tranche_from_pos_groups_by_contract(db_path, settings):
+    db = Database(db_path).load()
+    lines = db.pos.rows
+    lines[1][P.DELIVERY_MONTH] = datetime(2026, 12, 1)   # different months, same contract
+    groups = transfer.group_lines_for_tranches(db, lines)
+    assert len(groups) == 1 and groups[0].month == datetime(2026, 12, 1)
+    assert groups[0].months == [datetime(2026, 11, 1), datetime(2026, 12, 1)]
+    result = transfer.create_tranches_from_pos(db, settings, lines)
+    assert len(result) == 1 and result[0].tranche[T.QUANTITY] == 1000.0
