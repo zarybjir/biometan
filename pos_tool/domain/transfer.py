@@ -20,7 +20,9 @@ from ..schema import C, P, T
 from ..store import Database
 from ..util import is_blank, join_refs, norm_key, split_refs, to_float, to_int, to_text
 from . import register
+from . import missing
 from .counterparties import CounterpartyList, Party
+from .missing import Ask, Cancelled, Question  # noqa: F401  (Cancelled re-exported for the UI)
 
 EPS = 1e-6
 
@@ -183,13 +185,24 @@ def resolve_entity(settings: Settings, parties: CounterpartyList, code) -> Party
                  certificate=entity_cfg.get("certificate"))
 
 
-def resolve_counterparty(parties: CounterpartyList, name) -> Party:
-    return parties.find(name) or Party(name=to_text(name) or "")
+def resolve_counterparty(parties: CounterpartyList, name, settings: Settings | None = None) -> Party:
+    party = parties.find(name) or Party(name=to_text(name) or "")
+    if settings is not None:
+        stored = missing.remembered_party(settings, party.name or name)
+        party.address = party.address or stored.get("address")
+        party.certificate = party.certificate or stored.get("certificate")
+    return party
 
 
 def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
              source_tranche: dict, selections: list[Selection], target_contract_number,
-             issue_date: datetime, decide: register.ReplaceDecision | None = None) -> TransferResult:
+             issue_date: datetime, decide: register.ReplaceDecision | None = None,
+             ask: Ask | None = None) -> TransferResult:
+    """Issue outgoing PoS for the selected lines.
+
+    With ``ask`` the user is asked for everything that is missing (entity, PoS number pattern,
+    addresses, certificate number, feedstock data) and the PoS is issued with whatever is
+    answered; without it missing optional data only produce warnings."""
     selections = [s for s in selections if s.hhv and s.hhv > EPS]
     if not selections:
         raise TransferError("No certificate volume selected.")
@@ -209,21 +222,74 @@ def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
                 f"{line_ref(sel.line)}: requested {sel.hhv:.3f} MWh, available {remaining:.3f} MWh.")
 
     source_contract = register.find_contract(db, source_tranche.get(T.CONTRACT))
-    entity_code, _ = resolve_entity_code(settings, target, source_contract)
+    try:
+        entity_code, _ = resolve_entity_code(settings, target, source_contract)
+    except TransferError as exc:
+        codes = list(settings["entities"])
+        if ask is None or not codes:
+            raise
+        answers, _ = missing.run(ask, "Own entity", [Question(
+            "entity", "Issuing entity", missing.CHOICE, choices=codes, required=True,
+            default=entity_code_for(settings, settings.get("default_entity")) or codes[0], note=str(exc))])
+        entity_code = answers["entity"]
     pattern = (settings["entities"].get(entity_code) or {}).get("pos_number_pattern")
     if not pattern:
-        raise TransferError(f"No PoS number pattern set for entity '{entity_code}' (Settings).")
+        if ask is None:
+            raise TransferError(f"No PoS number pattern set for entity '{entity_code}' (Settings).")
+        answers, remember = missing.run(ask, "PoS number", [Question(
+            "pattern", f"PoS number pattern of {entity_code}", default="CZ{yyyy}{mm}{seq:02d}",
+            required=True, can_remember=True, note="{yyyy}, {mm} and {seq} are replaced")])
+        pattern = answers["pattern"]
+        if "{seq" not in pattern:
+            raise TransferError("The PoS number pattern must contain {seq}, e.g. CZ{yyyy}{mm}{seq:02d}.")
+        if "pattern" in remember:
+            entities = dict(settings["entities"])
+            entities[entity_code] = {**entities.get(entity_code, {}), "pos_number_pattern": pattern}
+            settings["entities"] = entities
     supplier = resolve_entity(settings, parties, entity_code)
-    recipient = resolve_counterparty(parties, target.get(C.COUNTERPARTY))
-    if not supplier.certificate:
-        warnings.append(f"No certificate number found for {supplier.name or entity_code}.")
-    if not recipient.address:
-        warnings.append(f"No address found for {recipient.name}.")
+    recipient = resolve_counterparty(parties, target.get(C.COUNTERPARTY), settings)
+
+    # Outgoing lines as they will be issued; empty fields are asked for before anything is changed
+    previews = []
+    for sel in selections:
+        row = dict(sel.line)
+        row.update({
+            P.SUPPLIER: supplier.name or to_text(entity_code),
+            P.SUPPLIER_ADDRESS: supplier.address,
+            P.RECIPIENT: recipient.name or None,
+            P.RECIPIENT_ADDRESS: recipient.address,
+            P.CERTIFICATE: supplier.certificate,
+        })
+        previews.append(row)
+    questions = missing.line_questions(previews)
+    rememberable = {P.SUPPLIER_ADDRESS, P.CERTIFICATE, P.RECIPIENT_ADDRESS}
+    for q in questions:
+        q.can_remember = q.key in rememberable
+    answers, remember = missing.run(ask, "Missing information", questions)
+    missing.apply_line_answers(previews, answers)
+    first = previews[0]
+    if P.SUPPLIER_ADDRESS in remember or P.CERTIFICATE in remember:
+        entities = dict(settings["entities"])
+        entry = dict(entities.get(entity_code, {}))
+        if P.SUPPLIER_ADDRESS in remember and first.get(P.SUPPLIER_ADDRESS):
+            entry["address"] = first.get(P.SUPPLIER_ADDRESS)
+        if P.CERTIFICATE in remember and first.get(P.CERTIFICATE):
+            entry["certificate"] = first.get(P.CERTIFICATE)
+        entities[entity_code] = entry
+        settings["entities"] = entities
+    if P.RECIPIENT_ADDRESS in remember and first.get(P.RECIPIENT):
+        missing.remember_party(settings, first.get(P.RECIPIENT), address=first.get(P.RECIPIENT_ADDRESS))
+    if is_blank(first.get(P.CERTIFICATE)):
+        warnings.append(f"No certificate number for {supplier.name or entity_code}; the PoS was issued without it.")
+    if is_blank(first.get(P.RECIPIENT_ADDRESS)):
+        warnings.append(f"No address for {first.get(P.RECIPIENT) or 'the recipient'}; the PoS was issued without it.")
 
     total = sum(s.hhv for s in selections)
-    weighted = [(to_float(s.line.get(P.CI)), s.hhv) for s in selections]
+    weighted = [(to_float(row.get(P.CI)), s.hhv) for row, s in zip(previews, selections)]
     known = [(ci, v) for ci, v in weighted if ci is not None]
     ci = round(sum(ci * v for ci, v in known) / sum(v for _, v in known), 2) if known else None
+    if ci is None:
+        warnings.append("The selected lines have no CI; the tranche has no CI and no price.")
     if register.ci_out_of_range(target, ci):
         warnings.append(f"CI {ci} is outside the contract range "
                         f"{target.get(C.CI_MIN)} .. {target.get(C.CI_MAX)}.")
@@ -232,11 +298,11 @@ def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
     tranche, action = register.insert_real_tranche(
         db, target, month=month, volume=round(total, 3), ci=ci, delivery_date=issue_date,
         decide=decide, tolerance=settings.get("volume_tolerance", 0.001),
-        entity_name=supplier.name or None, counterparty_name=recipient.name or None)
+        entity_name=first.get(P.SUPPLIER) or None, counterparty_name=first.get(P.RECIPIENT) or None)
 
-    groups: "OrderedDict[str, list[Selection]]" = OrderedDict()
-    for sel in selections:
-        groups.setdefault(norm_key(sel.line.get(P.NUMBER)), []).append(sel)
+    groups: "OrderedDict[str, list[tuple[Selection, dict]]]" = OrderedDict()
+    for sel, preview in zip(selections, previews):
+        groups.setdefault(norm_key(sel.line.get(P.NUMBER)), []).append((sel, preview))
 
     reserved: set[str] = set()
     new_rows: list[dict] = []
@@ -245,11 +311,11 @@ def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
         number = next_pos_number(db, pattern, issue_date, reserved)
         reserved.add(number)
         numbers.append(number)
-        for line_no, sel in enumerate(group, start=1):
+        for line_no, (sel, preview) in enumerate(group, start=1):
             src = sel.line
             coefficient = to_float(src.get(P.COEFFICIENT)) or coefficient_default
             lhv = round(sel.hhv / coefficient, 3)
-            row = dict(src)
+            row = dict(preview)
             row.update({
                 P.NUMBER: number,
                 P.LINE: line_no,
@@ -257,11 +323,6 @@ def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
                 P.TRANCHE: tranche.get(T.NUMBER),
                 P.DELIVERY_MONTH: src.get(P.DELIVERY_MONTH) or month,
                 P.ISSUANCE: datetime(issue_date.year, issue_date.month, issue_date.day),
-                P.SUPPLIER: supplier.name or to_text(entity_code),
-                P.SUPPLIER_ADDRESS: supplier.address,
-                P.RECIPIENT: recipient.name,
-                P.RECIPIENT_ADDRESS: recipient.address,
-                P.CERTIFICATE: supplier.certificate,
                 P.HHV: round(sel.hhv, 3),
                 P.LHV: lhv,
                 P.MJ: round(lhv * 3600, 3),

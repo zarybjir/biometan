@@ -53,6 +53,9 @@ Zadání a popis karet: `README.md`.
   řádky, blokově, s vypnutým přepočtem. openpyxl vždy přepisuje celý soubor (pomalé).
 - Zápis `.xlsb` přes xlwings jde do sešitu otevřeného v Excelu, pokud existuje; `Database.save`
   hlásí chybu, když se mtime souboru nezměnil.
+- Chybějící údaje se nehlásí chybou, ale dotazem (`domain/missing.py`, dialog `ui/dialogs.py`):
+  doménové funkce dostanou `ask` a dotazy pokládají před jakoukoli změnou dat; zrušení = `Cancelled`.
+  Zapamatované adresy protistran jsou v Settings `counterparty_info`.
 - Směr smlouvy podle `Entity_Position`: `Buy` = příchozí, `Sell` = odchozí.
 - Cena: `Price_Base + (CI_Base − CI) × Price_Step`, zaokrouhleno na 2 desetinná místa.
 - Hodnoty, které na PoS chybí, se doplňují z `Settings.defaults`, ne natvrdo v kódu.

@@ -401,3 +401,45 @@ def test_sql_delete_moves_rows_up(db_path, monkeypatch):
     last = len(before) + 1          # header in row 1
     assert all(ws.cell(row=last, column=c).value is None for c in range(1, ws.max_column + 1))
     assert again.tranches.row_numbers == list(range(2, last))
+
+
+def test_transfer_asks_for_missing_information(db_path, settings):
+    db = Database(db_path).load()
+    sell = register.find_contract(db, "S-001")
+    sell["Entity"] = "Unknown s.r.o."              # entity not in Settings
+    settings["entities"]["CEECZ"]["pos_number_pattern"] = ""
+    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+    for line in incoming.lines:
+        line[P.FEEDSTOCK] = None
+    asked = []
+
+    def ask(title, questions):
+        asked.append((title, [q.key for q in questions]))
+        answers = {q.key: q.default for q in questions}
+        if title == "Missing information":
+            answers[P.FEEDSTOCK] = "Manure"
+            answers[P.RECIPIENT_ADDRESS] = "Somewhere 1"
+            return answers, {P.RECIPIENT_ADDRESS}
+        return answers, {"pattern"} if "pattern" in answers else set()
+
+    result = transfer.transfer(
+        db, settings, CounterpartyList(), source_tranche=incoming.tranche,
+        selections=[transfer.Selection(incoming.lines[0], 100.0)],
+        target_contract_number="S-001", issue_date=datetime(2026, 12, 3), decide=lambda *_: True, ask=ask)
+    assert [t for t, _ in asked] == ["Own entity", "PoS number", "Missing information"]
+    assert P.CERTIFICATE in asked[2][1] and P.FEEDSTOCK in asked[2][1]
+    assert result.pos_numbers == ["CZ20261201"]
+    row = result.new_rows[0]
+    assert row[P.FEEDSTOCK] == "Manure" and row[P.RECIPIENT_ADDRESS] == "Somewhere 1"
+    assert row[P.CERTIFICATE] is None and any("certificate number" in w for w in result.warnings)
+    assert incoming.lines[0][P.FEEDSTOCK] is None                  # incoming line unchanged
+    assert settings["entities"]["CEECZ"]["pos_number_pattern"] == "CZ{yyyy}{mm}{seq:02d}"
+    assert settings["counterparty_info"][row[P.RECIPIENT]]["address"] == "Somewhere 1"
+    # cancelling changes nothing
+    before = len(db.pos.rows)
+    with pytest.raises(transfer.Cancelled):
+        transfer.transfer(db, settings, CounterpartyList(), source_tranche=incoming.tranche,
+                          selections=[transfer.Selection(incoming.lines[1], 10.0)],
+                          target_contract_number="S-001", issue_date=datetime(2026, 12, 3),
+                          ask=lambda *_: None)
+    assert len(db.pos.rows) == before

@@ -1,0 +1,107 @@
+"""Dialog asking for information missing when a PoS is issued."""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QDoubleValidator
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QScrollArea,
+    QVBoxLayout, QWidget,
+)
+
+from ..domain.missing import CHOICE, NUMBER, Question
+from .widgets import button
+
+
+class MissingInfoDialog(QDialog):
+    def __init__(self, title: str, questions: list[Question], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setMinimumWidth(560)
+        self.questions = questions
+        self.inputs: dict[str, QLineEdit | QComboBox] = {}
+        self.remember: dict[str, QCheckBox] = {}
+
+        layout = QVBoxLayout(self)
+        intro = QLabel("Some information for the PoS is missing. Fill in what is known; "
+                       "fields left empty stay empty on the PoS.")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+
+        body = QWidget()
+        grid = QGridLayout(body)
+        grid.setColumnStretch(1, 1)
+        for row, q in enumerate(questions):
+            label = QLabel(q.label + (" *" if q.required else ""))
+            if q.note:
+                label.setToolTip(q.note)
+            grid.addWidget(label, row * 2, 0)
+            if q.kind == CHOICE:
+                widget = QComboBox()
+                widget.addItems(q.choices)
+                if q.default in q.choices:
+                    widget.setCurrentText(q.default)
+            else:
+                widget = QLineEdit(q.default)
+                if q.kind == NUMBER:
+                    validator = QDoubleValidator()
+                    validator.setNotation(QDoubleValidator.StandardNotation)
+                    widget.setValidator(validator)
+                    widget.setPlaceholderText("number")
+                widget.textChanged.connect(self._update)
+            self.inputs[q.key] = widget
+            grid.addWidget(widget, row * 2, 1)
+            if q.can_remember:
+                box = QCheckBox("Remember")
+                box.setToolTip("Store the value in Settings for the next PoS")
+                self.remember[q.key] = box
+                grid.addWidget(box, row * 2, 2)
+            if q.note:
+                note = QLabel(q.note)
+                note.setObjectName("muted")
+                note.setWordWrap(True)
+                grid.addWidget(note, row * 2 + 1, 1, 1, 2)
+        grid.setRowStretch(len(questions) * 2, 1)   # rows keep their height, space goes below
+        grid.setVerticalSpacing(6)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.NoFrame)
+        scroll.setWidget(body)
+        layout.addWidget(scroll, 1)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+        cancel = button("Cancel", variant="ghost")
+        cancel.clicked.connect(self.reject)
+        self.ok = button("Issue PoS", primary=True)
+        self.ok.clicked.connect(self.accept)
+        buttons.addWidget(cancel)
+        buttons.addWidget(self.ok)
+        layout.addLayout(buttons)
+        self._update()
+
+    def _update(self, *_):
+        values = self.values()
+        self.ok.setEnabled(all(values[q.key].strip() for q in self.questions if q.required))
+
+    def values(self) -> dict[str, str]:
+        out = {}
+        for key, widget in self.inputs.items():
+            text = widget.currentText() if isinstance(widget, QComboBox) else widget.text()
+            out[key] = text.replace(",", ".") if self._kind(key) == NUMBER else text
+        return out
+
+    def _kind(self, key: str) -> str:
+        return next(q.kind for q in self.questions if q.key == key)
+
+    def remembered(self) -> set[str]:
+        return {key for key, box in self.remember.items() if box.isChecked()}
+
+
+def asker(parent):
+    """missing.Ask implementation showing MissingInfoDialog."""
+    def ask(title: str, questions: list[Question]):
+        dialog = MissingInfoDialog(title, questions, parent)
+        if dialog.exec() != QDialog.Accepted:
+            return None
+        return dialog.values(), dialog.remembered()
+    return ask

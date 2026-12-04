@@ -20,6 +20,8 @@ from ..domain.counterparties import check_pos_row
 from ..schema import C, P, T
 from ..util import add_months, fmt_month, norm_key, to_float, to_int, to_text
 from .theme import style_table
+from ..domain import missing
+from .dialogs import asker
 from .widgets import SheetTab, button, month_edit, qdate_to_datetime
 
 
@@ -92,6 +94,20 @@ class CertificatesTab(SheetTab):
             QMessageBox.warning(self, "Generate certificate", "Set the output folder in Settings first.")
             return
         numbers = OrderedDict((norm_key(r.get(P.NUMBER)), to_text(r.get(P.NUMBER))) for r in rows)
+        # ask for missing data first; answers are stored in the PoS lines
+        ask, changed = asker(self), 0
+        for key, number in numbers.items():
+            lines = [r for r in self.sheet.rows if norm_key(r.get(P.NUMBER)) == key]
+            questions = missing.line_questions(lines)
+            if not questions:
+                continue
+            result = ask(f"Missing information - PoS {number}", questions)
+            if result is None:
+                self.state.discard()
+                return
+            changed += missing.apply_line_answers(lines, result[0])
+        if changed and not self.state.save(self):
+            return
         created, messages = [], []
         for key, number in numbers.items():
             lines = [r for r in self.sheet.rows if norm_key(r.get(P.NUMBER)) == key]

@@ -15,7 +15,24 @@ from pos_tool.store import Database  # noqa: E402
 from pos_tool.ui.main_window import MainWindow  # noqa: E402
 from pos_tool.ui.state import AppState  # noqa: E402
 
+from pos_tool.ui.dialogs import MissingInfoDialog  # noqa: E402
+
 from .fixtures import build  # noqa: E402
+
+ASKED: list = []
+
+
+def _answer(self):
+    """Fill the first empty text field and remember it, then accept."""
+    from PySide6.QtWidgets import QDialog, QLineEdit
+    ASKED.append([q.key for q in self.questions])
+    for q in self.questions:
+        widget = self.inputs[q.key]
+        if isinstance(widget, QLineEdit) and not widget.text() and q.can_remember:
+            widget.setText("Answered address")
+            self.remember[q.key].setChecked(True)
+            break
+    return QDialog.Accepted
 
 
 @pytest.fixture
@@ -24,6 +41,8 @@ def window(tmp_path, monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: None))
     monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: pytest.fail(str(a[2]))))
+    monkeypatch.setattr(MissingInfoDialog, "exec", _answer)
+    ASKED.clear()
     db = build(tmp_path / "register.xlsx")
     settings = Settings({"database_path": str(db), "output_dir": str(tmp_path / "out")},
                         path=tmp_path / "settings.json")
@@ -48,6 +67,10 @@ def test_export_transfer(window):
     assert [r["PoS_Number"] for r in saved.pos.rows].count("CZ20261201") == 2
     assert (tmp_path / "out" / "CZ20261201.xlsx").exists()
     assert tab.tree.topLevelItem(0).text(5) == "0.000"
+    assert ASKED == [["Supplier_Address", "Certificate_Number", "Recipient_Address"]]
+    issued = [r for r in saved.pos.rows if r["PoS_Number"] == "CZ20261201"]
+    assert all(r["Supplier_Address"] == "Answered address" for r in issued)
+    assert win.state.settings["entities"]["CEECZ"]["address"] == "Answered address"
 
 
 def test_contract_plan(window):

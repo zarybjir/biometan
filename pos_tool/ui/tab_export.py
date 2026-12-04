@@ -16,6 +16,7 @@ from ..schema import C, P, T
 from ..util import fmt_month, fmt_number, norm_key, to_float, to_int, to_text
 from .state import AppState
 from .theme import style_table
+from .dialogs import asker
 from .widgets import button, date_edit, month_edit, qdate_to_datetime
 
 LINE_COLUMNS = ["", "PoS", "Line", "Feedstock", "Dispatch date", "CI", "LHV [MWh]", "HHV [MWh]",
@@ -339,11 +340,16 @@ class ExportTab(QWidget):
             f"Transfer {fmt_number(volume)} MWh ({len(selected)} lines) to contract {target}?")
         if answer != QMessageBox.Yes:
             return
+        settings_before = repr(self.state.settings.data)
         try:
             result = transfer.transfer(
                 self.state.db, self.state.settings, self.state.parties,
                 source_tranche=self.current.tranche, selections=selected, target_contract_number=target,
-                issue_date=qdate_to_datetime(self.issue_date.date()), decide=self.ask_replace)
+                issue_date=qdate_to_datetime(self.issue_date.date()), decide=self.ask_replace,
+                ask=asker(self))
+        except transfer.Cancelled:
+            self.state.discard()
+            return
         except Exception as exc:
             self.state.discard()
             QMessageBox.warning(self, "Transfer", str(exc))
@@ -352,6 +358,9 @@ class ExportTab(QWidget):
         by_number = {}
         for row in result.new_rows:
             by_number.setdefault(row[P.NUMBER], []).append(row)
+        if repr(self.state.settings.data) != settings_before:   # values marked "Remember"
+            self.state.settings.save()
+            self.state.settings_changed.emit()
         if not self.state.save(self):
             return
         lines = [f"PoS issued: {', '.join(result.pos_numbers)}",

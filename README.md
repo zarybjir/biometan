@@ -53,6 +53,10 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
   Kód se porovnává bez ohledu na velikost písmen, mezery a interpunkci; uznává se i název entity.
 - **Číslo PoS**: podle vzoru v Settings, např. `CZ{yyyy}{mm}{seq:02d}` → `CZ20261201`
   (měsíc podle data vystavení, pořadí = další volné číslo).
+- **Chybějící údaje**: když při vystavení PoS (Export, Generate certificate) chybí entita, vzor čísla
+  PoS, adresy, číslo certifikátu, surovina, země původu nebo CI, aplikace se na ně zeptá v jednom
+  okně. Co zůstane prázdné, bude prázdné i na PoS (a objeví se v poznámkách). Adresy a číslo
+  certifikátu lze zaškrtnutím „Remember“ uložit do Settings pro další PoS. Zrušení dialogu nic nezmění.
 - **Certifikát**: vyplňuje se `templates/PoS_Template_4.0.xlsx` na úrovni XML, takže zůstanou
   zaškrtávací pole a rozbalovací seznamy. Volitelně se exportuje PDF (Excel nebo LibreOffice).
 - **Ukládání**: před každým uložením se databáze zálohuje (`_backup_pos_tool` vedle databáze nebo
