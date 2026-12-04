@@ -8,3 +8,4 @@ __pycache__/
 _backup_pos_tool/
 ~tmp_*
 ~$*
+pos_tool_error.log
