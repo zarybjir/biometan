@@ -61,3 +61,22 @@ def test_contract_plan(window):
     tab.save_current()
     rows = [t for t in Database(db).load().tranches.rows if t["Contract number"] == "S-002"]
     assert len(rows) == 1 and rows[0]["Preliminary"] == "yes" and rows[0]["Unit price [EUR/MWh]"] == 142.5
+
+
+def test_create_tranche_and_unsaved_settings(window, monkeypatch):
+    win, db, _ = window
+    tab = win.certificates_tab
+    tab.model.set_all_checked(tab.sheet.rows, True)
+    tab.create_tranche()
+    saved = Database(db).load()
+    numbers = sorted(t["Tranche number"] for t in saved.tranches.rows if t["Contract number"] == "B-001")
+    assert numbers == [1, 2] and all(r["Tranche number"] == 2 for r in saved.pos.rows)
+
+    # unsaved settings are offered for saving when leaving the tab
+    win.tabs.setCurrentWidget(win.settings_tab)
+    code, name, pattern = win.settings_tab.entity_fields[0]
+    pattern.setText("CZX{yyyy}{seq:03d}")
+    pattern.textEdited.emit(pattern.text())
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Save))
+    win.tabs.setCurrentWidget(win.export_tab)
+    assert win.state.settings["entities"]["CEECZ"]["pos_number_pattern"] == "CZX{yyyy}{seq:03d}"

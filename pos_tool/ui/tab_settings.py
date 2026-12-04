@@ -117,17 +117,28 @@ class SettingsTab(QWidget):
 
         entities = QGroupBox("Own entities (outgoing PoS)")
         e = QFormLayout(entities)
-        self.entity_fields = {}
-        for code in ("CEECZ", "CEEHU"):
+        self.entity_fields = []
+        codes = list(self.state.settings["entities"])[:4]
+        codes += [""] * (4 - len(codes))
+        for index, code in enumerate(codes):
+            code_edit = QLineEdit()
+            code_edit.setPlaceholderText("value in Contracts.Entity, e.g. CEECZ")
             name = QLineEdit()
             name.setPlaceholderText("name as in the counterparty list")
             pattern = QLineEdit()
             pattern.setPlaceholderText("e.g. CZ{yyyy}{mm}{seq:02d}")
-            self.entity_fields[code] = (name, pattern)
-            e.addRow(f"{code} - name:", name)
-            e.addRow(f"{code} - PoS number pattern:", pattern)
-        note = QLabel("Pattern fields: {yyyy}, {yy}, {mm} from the date of issuance, {seq} = next free number.")
+            self.entity_fields.append((code_edit, name, pattern))
+            e.addRow(f"Entity {index + 1} - code:", code_edit)
+            e.addRow("    name:", name)
+            e.addRow("    PoS number pattern:", pattern)
+        self.default_entity = QComboBox()
+        self.default_entity.setEditable(True)
+        e.addRow("Entity for contracts without Entity:", self.default_entity)
+        note = QLabel("The code is compared with Contracts.Entity ignoring case, spaces and punctuation; "
+                      "the name is accepted as well. Pattern fields: {yyyy}, {yy}, {mm} from the date of "
+                      "issuance, {seq} = next free number.")
         note.setObjectName("muted")
+        note.setWordWrap(True)
         e.addRow("", note)
         layout.addWidget(entities)
 
@@ -190,13 +201,37 @@ class SettingsTab(QWidget):
         buttons.addStretch(1)
         buttons.addWidget(self.reload_btn)
         outer.addLayout(buttons)
-        self.save_btn.clicked.connect(self.save)
+        self.save_btn.clicked.connect(lambda: self.save())
         self.revert_btn.clicked.connect(self.load)
         self.reload_btn.clicked.connect(self.state.reload)
         state.data_changed.connect(self.update_status)
+        self.dirty = False
         self.load()
+        for widget in self.findChildren(QLineEdit):
+            widget.textEdited.connect(self._mark_dirty)
+        for widget in self.findChildren(QComboBox):
+            widget.activated.connect(self._mark_dirty)
+            if widget.isEditable():
+                widget.editTextChanged.connect(self._mark_dirty)
+        for widget in self.findChildren(QSpinBox) + self.findChildren(QDoubleSpinBox):
+            widget.valueChanged.connect(self._mark_dirty)
+        for widget in self.findChildren(QCheckBox):
+            widget.toggled.connect(self._mark_dirty)
+        self.dirty = False
+
+    def _mark_dirty(self, *_):
+        if not getattr(self, "_loading", False):
+            self.dirty = True
 
     def load(self) -> None:
+        self._loading = True
+        try:
+            self._load()
+        finally:
+            self._loading = False
+            self.dirty = False
+
+    def _load(self) -> None:
         s = self.state.settings
         self.database.setText(s["database_path"])
         self.template.setText(s["template_path"])
@@ -209,10 +244,15 @@ class SettingsTab(QWidget):
         self.cp_header.setValue(int(cp.get("header_row") or 1))
         for key, widget in self.cp_columns.items():
             widget.setText(cp.get("columns", {}).get(key, ""))
-        for code, (name, pattern) in self.entity_fields.items():
-            cfg = s["entities"].get(code, {})
+        items = list(s["entities"].items())
+        for index, (code_edit, name, pattern) in enumerate(self.entity_fields):
+            code, cfg = items[index] if index < len(items) else ("", {})
+            code_edit.setText(code)
             name.setText(cfg.get("name", ""))
             pattern.setText(cfg.get("pos_number_pattern", ""))
+        self.default_entity.clear()
+        self.default_entity.addItems([code for code, _ in items])
+        self.default_entity.setCurrentText(s.get("default_entity", ""))
         self.quantity.setCurrentText(s.get("certificate_quantity", "LHV"))
         self.pdf.setCurrentText(s.get("pdf_export", "none"))
         self.coefficient.setValue(float(s.default("hhv_lhv_coefficient")))
@@ -237,6 +277,7 @@ class SettingsTab(QWidget):
             self.state.settings.save()
         except OSError as exc:
             QMessageBox.critical(self, "Settings", f"Settings could not be saved: {exc}")
+        self.dirty = False
         if self.state.reload():
             db = self.state.db
             QMessageBox.information(
@@ -263,7 +304,7 @@ class SettingsTab(QWidget):
         else:
             self.cp_status.setText("No counterparty list loaded.")
 
-    def save(self) -> None:
+    def save(self, quiet: bool = False) -> bool:
         s = self.state.settings
         old_db, old_cp = s["database_path"], dict(s["counterparty_list"])
         s["database_path"] = self.database.text()
@@ -276,10 +317,20 @@ class SettingsTab(QWidget):
             "header_row": self.cp_header.value(),
             "columns": {key: w.text().strip() for key, w in self.cp_columns.items()},
         }
-        for code, (name, pattern) in self.entity_fields.items():
-            cfg = s["entities"].setdefault(code, {})
-            cfg["name"] = name.text().strip()
-            cfg["pos_number_pattern"] = pattern.text().strip()
+        entities = {}
+        for code_edit, name, pattern in self.entity_fields:
+            code = code_edit.text().strip()
+            if code:
+                old_cfg = s["entities"].get(code, {})
+                entities[code] = {**old_cfg, "name": name.text().strip(),
+                                  "pos_number_pattern": pattern.text().strip()}
+        bad = [c for c, cfg in entities.items() if "{seq" not in cfg["pos_number_pattern"]]
+        if bad:
+            QMessageBox.warning(self, "Settings", "The PoS number pattern must contain {seq}, e.g. "
+                                "CZ{yyyy}{mm}{seq:02d}. Check: " + ", ".join(bad))
+            return False
+        s["entities"] = entities
+        s["default_entity"] = self.default_entity.currentText().strip()
         s["certificate_quantity"] = self.quantity.currentText()
         s["pdf_export"] = self.pdf.currentText()
         s["volume_tolerance"] = self.tolerance.value()
@@ -298,10 +349,13 @@ class SettingsTab(QWidget):
             s.save()
         except OSError as exc:
             QMessageBox.critical(self, "Settings", f"Settings could not be saved: {exc}")
-            return
+            return False
+        self.dirty = False
         if theme_changed and self.on_theme:
             self.on_theme(s["theme"])
         if old_db != s["database_path"] or old_cp != s["counterparty_list"]:
             self.state.reload()
         self.state.settings_changed.emit()
-        QMessageBox.information(self, "Settings", "Settings saved.")
+        if not quiet:
+            QMessageBox.information(self, "Settings", "Settings saved.")
+        return True

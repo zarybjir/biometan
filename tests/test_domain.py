@@ -194,3 +194,47 @@ def test_tolerant_loading(tmp_path):
     again = openpyxl.load_workbook(path)
     assert again["Contracts"]["A1"].value == "Register of contracts"
     assert Database(path).load().contracts.rows[0]["Comment"] == "x"
+
+
+def test_entity_resolution(db_path, settings, parties):
+    db = Database(db_path).load()
+    sell = register.find_contract(db, "S-001")
+    buy = register.find_contract(db, "B-001")
+    assert transfer.resolve_entity_code(settings, sell)[0] == "CEECZ"
+    sell["Entity"] = "cee-cz"
+    assert transfer.resolve_entity_code(settings, sell)[0] == "CEECZ"
+    sell["Entity"] = "Test Trading s.r.o."          # entity name instead of code
+    assert transfer.resolve_entity_code(settings, sell)[0] == "CEECZ"
+    sell["Entity"], buy["Entity"] = None, None      # nothing on contracts -> default entity
+    assert transfer.resolve_entity_code(settings, sell, buy)[0] == "CEECZ"
+    sell["Entity"] = "XYZ"
+    with pytest.raises(transfer.TransferError, match="XYZ"):
+        transfer.resolve_entity_code(settings, sell)
+    # transfer works with an empty Entity on the target contract
+    sell["Entity"] = None
+    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+    result = transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
+                               selections=[transfer.Selection(incoming.lines[0], 100.0)],
+                               target_contract_number="S-001", issue_date=datetime(2026, 12, 3),
+                               decide=lambda *_: True)
+    assert result.pos_numbers == ["CZ20261201"]
+
+
+def test_tranche_from_pos(db_path, settings):
+    db = Database(db_path).load()
+    lines = db.pos.rows
+    for line in lines:
+        line[P.TRANCHE] = None
+    db.tranches.rows = [t for t in db.tranches.rows if t[T.CONTRACT] != "B-001"]
+    register.save_preliminary_plan(db, "B-001", [register.PlanRow(datetime(2026, 11, 1), 900.0, -90.0),
+                                                 register.PlanRow(datetime(2026, 12, 1), 900.0, -90.0)])
+    asked = []
+    groups = transfer.create_tranches_from_pos(db, settings, lines, decide=lambda p, v: asked.append(v) or True)
+    assert len(groups) == 1 and asked == [1000.0]
+    tranche = groups[0].tranche
+    assert tranche[T.NUMBER] == 1 and tranche[T.QUANTITY] == 1000.0 and tranche[T.PRELIMINARY] == "no"
+    assert tranche[T.CI] == pytest.approx(-72.84)
+    assert tranche[T.SUPPLIER] == "Test Producer SIA" and tranche[T.RECIPIENT] == "Test Trading s.r.o."
+    assert tranche[T.UNIT_PRICE] == register.unit_price(register.find_contract(db, "B-001"), -72.84)
+    assert all(line[P.TRANCHE] == 1 for line in lines)
+    assert [t[T.NUMBER] for t in register.tranches_of(db, "B-001", preliminary=True)] == [2]

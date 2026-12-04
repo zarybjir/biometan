@@ -28,7 +28,7 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
 |---|---|
 | Import | Zatím neimplementováno. |
 | Export | Výběr měsíce → příchozí tranše (nákupní smlouvy). Výběr certifikátů a objemu HHV (i částečně), cílová smlouva (výchozí `Following_Contract`), převod: nové PoS řádky, nová tranše pod prodejní smlouvou, vyplněný certifikát ze šablony. |
-| Certificates | List `PoS` 1:1 se zaškrtávacími poli, filtr, řazení, editace v panelu vpravo (Save / Refresh / Delete), generování certifikátu, kontrola proti counterparty listu. |
+| Certificates | List `PoS` 1:1 se zaškrtávacími poli, filtr, řazení, editace v panelu vpravo (Save / Refresh / Delete), vytvoření tranše z označených řádků (**Create tranche**), generování certifikátu, kontrola proti counterparty listu. |
 | Tranches | List `Tranches` 1:1, editace, přidání, filtr, přepočet ceny ze smlouvy. |
 | Contracts | List `Contracts` 1:1, editace, přidání; vpravo plán dodávek (měsíc, objem, CI) → předběžné tranše. |
 | Overview | Objemy in/out, fakturace, počty PoS, tranší a smluv za rok nebo vlastní období; volitelně s předběžnými tranšemi. |
@@ -45,13 +45,20 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
 - **Vazba certifikátů**: odchozí řádek PoS má v `Previous PoS` hodnotu `<PoS_Number>#<Line>`,
   zdrojový řádek dostane v `Following PoS` nové číslo PoS (více hodnot odděleno `;`).
   Nepřevedený objem = HHV řádku − HHV všech řádků, které na něj odkazují.
+- **Tranše z PoS** (Certificates → Create tranche): jedna tranše za smlouvu a měsíc dodávky označených
+  řádků; objem = součet HHV, CI = vážený průměr podle HHV, datum dodávky = nejpozdější datum vystavení.
+  Předběžné tranše se nahrazují stejně jako u exportu, řádky dostanou číslo nové tranše.
+- **Entita pro odchozí PoS**: `Entity` cílové smlouvy, jinak nákupní smlouvy, jinak výchozí entita ze Settings.
+  Kód se porovnává bez ohledu na velikost písmen, mezery a interpunkci; uznává se i název entity.
 - **Číslo PoS**: podle vzoru v Settings, např. `CZ{yyyy}{mm}{seq:02d}` → `CZ20261201`
   (měsíc podle data vystavení, pořadí = další volné číslo).
 - **Certifikát**: vyplňuje se `templates/PoS_Template_4.0.xlsx` na úrovni XML, takže zůstanou
   zaškrtávací pole a rozbalovací seznamy. Volitelně se exportuje PDF (Excel nebo LibreOffice).
 - **Ukládání**: před každým uložením se databáze zálohuje (`_backup_pos_tool` vedle databáze nebo
   složka ze Settings). Pokud soubor mezitím změnil někdo jiný, uložení se odmítne a data se načtou znovu.
-- `.xlsx` / `.xlsm` se ukládá přímo, `.xlsb` přes Excel (balíček `xlwings`, pouze Windows).
+- `.xlsx` / `.xlsm` se ukládá přímo, `.xlsb` přes Excel (balíček `xlwings`, pouze Windows). Je-li databáze
+  otevřená v Excelu, zapíše se do otevřeného sešitu a uloží. Po uložení se kontroluje, že se soubor změnil.
+- Změny v Settings se ukládají tlačítkem Save settings; při odchodu z karty se neuložené změny nabídnou k uložení.
 
 ## Testy
 

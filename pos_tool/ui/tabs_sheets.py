@@ -15,10 +15,10 @@ from PySide6.QtWidgets import (
 )
 
 from .. import certificate, schema
-from ..domain import register
+from ..domain import register, transfer
 from ..domain.counterparties import check_pos_row
 from ..schema import C, P, T
-from ..util import add_months, norm_key, to_float, to_int, to_text
+from ..util import add_months, fmt_month, norm_key, to_float, to_int, to_text
 from .widgets import SheetTab, button, month_edit, qdate_to_datetime
 
 
@@ -45,11 +45,15 @@ class CertificatesTab(SheetTab):
         self.generate_btn = button("Generate certificate", tooltip="Fill the PoS template for the checked PoS")
         self.check_btn = button("Check counterparties", tooltip="Compare checked lines with the counterparty list")
         self.folder_btn = button("Open output folder")
-        self.toolbar.insertWidget(3, self.generate_btn)
-        self.toolbar.insertWidget(4, self.check_btn)
-        self.toolbar.insertWidget(5, self.folder_btn)
-        self.toolbar.insertWidget(6, QLabel("  Direction:"))
-        self.toolbar.insertWidget(7, self.direction)
+        self.tranche_btn = button("Create tranche", tooltip="Create a tranche from the checked PoS lines "
+                                                             "(one per contract and delivery month)")
+        self.toolbar.insertWidget(3, self.tranche_btn)
+        self.toolbar.insertWidget(4, self.generate_btn)
+        self.toolbar.insertWidget(5, self.check_btn)
+        self.toolbar.insertWidget(6, self.folder_btn)
+        self.toolbar.insertWidget(7, QLabel("  Direction:"))
+        self.toolbar.insertWidget(8, self.direction)
+        self.tranche_btn.clicked.connect(self.create_tranche)
         self.generate_btn.clicked.connect(self.generate)
         self.check_btn.clicked.connect(self.check_counterparties)
         self.folder_btn.clicked.connect(self.open_output)
@@ -100,6 +104,50 @@ class CertificatesTab(SheetTab):
         if messages:
             text += "\n\nNotes:\n" + "\n".join(messages)
         QMessageBox.information(self, "Generate certificate", text)
+
+    def create_tranche(self) -> None:
+        rows = self._target_rows()
+        if not rows:
+            QMessageBox.information(self, "Create tranche", "Check or select the PoS lines first.")
+            return
+        db = self.state.db
+        groups = transfer.group_lines_for_tranches(db, rows)
+        lines = []
+        for g in groups:
+            volume = sum(transfer.line_hhv(r, self.state.settings.default("hhv_lhv_coefficient")) for r in g.lines)
+            lines.append(f"Contract {g.contract or '-'}, {fmt_month(g.month) or 'no month'}: "
+                         f"{len(g.lines)} lines, {volume:,.3f} MWh".replace(",", " "))
+        assigned = [r for r in rows if to_int(r.get(P.TRANCHE))]
+        text = "Create the following tranche(s)?\n\n" + "\n".join(lines)
+        if assigned:
+            text += (f"\n\n{len(assigned)} line(s) already have a tranche number; it will be replaced "
+                     "by the new tranche. The old tranche is not changed.")
+        if QMessageBox.question(self, "Create tranche", text) != QMessageBox.Yes:
+            return
+        try:
+            result = transfer.create_tranches_from_pos(db, self.state.settings, rows, decide=self.ask_replace)
+        except Exception as exc:
+            self.state.discard()
+            QMessageBox.warning(self, "Create tranche", str(exc))
+            return
+        if not self.state.save(self):
+            return
+        summary = [f"Contract {g.contract}: tranche {to_int(g.tranche.get(T.NUMBER))} ({g.action}), "
+                   f"{g.tranche.get(T.QUANTITY):,.3f} MWh, unit price "
+                   f"{g.tranche.get(T.UNIT_PRICE) if g.tranche.get(T.UNIT_PRICE) is not None else '-'}".replace(",", " ")
+                   for g in result]
+        QMessageBox.information(self, "Create tranche", "\n".join(summary))
+
+    def ask_replace(self, preliminary: dict, volume: float) -> bool:
+        answer = QMessageBox.question(
+            self, "Preliminary tranche",
+            f"Preliminary tranche {to_int(preliminary.get(T.NUMBER))} of contract "
+            f"{to_text(preliminary.get(T.CONTRACT))} has {to_float(preliminary.get(T.QUANTITY)) or 0:.3f} MWh, "
+            f"the new tranche has {volume:.3f} MWh.\n\n"
+            "Yes: replace the preliminary tranche.\n"
+            "No: keep it and insert the new tranche before it (preliminary tranches are renumbered).",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+        return answer == QMessageBox.Yes
 
     def check_counterparties(self) -> None:
         rows = self._target_rows()

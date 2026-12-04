@@ -137,6 +137,42 @@ class TransferError(Exception):
     pass
 
 
+def _loose(value) -> str:
+    return re.sub(r"[^0-9a-z]", "", norm_key(value))
+
+
+def entity_code_for(settings: Settings, value) -> str | None:
+    """Settings key of an entity given its code or name in any spelling."""
+    wanted = _loose(value)
+    if not wanted:
+        return None
+    for code, cfg in settings["entities"].items():
+        if wanted in (_loose(code), _loose(cfg.get("name"))):
+            return code
+    return None
+
+
+def resolve_entity_code(settings: Settings, *contracts: dict | None) -> tuple[str | None, str]:
+    """(settings key, description) of our entity for a transfer.
+
+    Order: Entity of the target contract, Entity of the source contract, default entity."""
+    for contract in contracts:
+        value = to_text((contract or {}).get(C.ENTITY))
+        if value:
+            code = entity_code_for(settings, value)
+            if code:
+                return code, value
+            known = ", ".join(settings["entities"])
+            raise TransferError(
+                f"Entity '{value}' of contract {to_text(contract.get(C.NUMBER))} is not set up in Settings "
+                f"(known entities: {known}). Enter it under 'Own entities' or correct the contract.")
+    default = settings.get("default_entity")
+    code = entity_code_for(settings, default)
+    if code:
+        return code, f"{code} (default, contract has no Entity)"
+    raise TransferError("The contract has no Entity and no default entity is set in Settings.")
+
+
 def resolve_entity(settings: Settings, parties: CounterpartyList, code) -> Party:
     entity_cfg = settings["entities"].get(to_text(code) or "", {})
     name = entity_cfg.get("name") or to_text(code) or ""
@@ -172,8 +208,9 @@ def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
             raise TransferError(
                 f"{line_ref(sel.line)}: requested {sel.hhv:.3f} MWh, available {remaining:.3f} MWh.")
 
-    entity_code = target.get(C.ENTITY)
-    pattern = settings["entities"].get(to_text(entity_code) or "", {}).get("pos_number_pattern")
+    source_contract = register.find_contract(db, source_tranche.get(T.CONTRACT))
+    entity_code, _ = resolve_entity_code(settings, target, source_contract)
+    pattern = (settings["entities"].get(entity_code) or {}).get("pos_number_pattern")
     if not pattern:
         raise TransferError(f"No PoS number pattern set for entity '{entity_code}' (Settings).")
     supplier = resolve_entity(settings, parties, entity_code)
@@ -239,3 +276,65 @@ def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
             new_rows.append(row)
 
     return TransferResult(numbers, tranche, action, new_rows, warnings)
+
+
+# ------------------------------------------------------ tranche from PoS lines
+@dataclass
+class TrancheFromPos:
+    contract: str
+    month: datetime | None
+    lines: list[dict]
+    tranche: dict | None = None
+    action: str = ""
+
+
+def group_lines_for_tranches(db: Database, lines: list[dict]) -> list[TrancheFromPos]:
+    groups: "OrderedDict[tuple, TrancheFromPos]" = OrderedDict()
+    for line in lines:
+        month = line.get(P.DELIVERY_MONTH)
+        month = datetime(month.year, month.month, 1) if month else None
+        key = (norm_key(line.get(P.CONTRACT)), month)
+        if key not in groups:
+            groups[key] = TrancheFromPos(to_text(line.get(P.CONTRACT)) or "", month, [])
+        groups[key].lines.append(line)
+    return list(groups.values())
+
+
+def create_tranches_from_pos(db: Database, settings: Settings, lines: list[dict],
+                             decide: register.ReplaceDecision | None = None) -> list[TrancheFromPos]:
+    """One real tranche per contract and delivery month of the given PoS lines.
+
+    Quantity = sum of HHV, CI = HHV weighted average, delivery date = latest date of issuance.
+    The lines get the new tranche number. Preliminary tranches are consumed as in the export."""
+    groups = group_lines_for_tranches(db, lines)
+    coefficient = settings.default("hhv_lhv_coefficient")
+    for group in groups:
+        if not group.contract:
+            raise TransferError("Some selected lines have no Contract_Number.")
+        contract = register.find_contract(db, group.contract)
+        if contract is None:
+            raise TransferError(f"Contract '{group.contract}' is not in Contracts.")
+        if group.month is None:
+            raise TransferError(f"Lines of contract {group.contract} have no Delivery_Month.")
+    for group in groups:
+        contract = register.find_contract(db, group.contract)
+        volumes = [(line_hhv(r, coefficient), to_float(r.get(P.CI))) for r in group.lines]
+        volume = round(sum(v for v, _ in volumes), 3)
+        known = [(v, ci) for v, ci in volumes if ci is not None and v]
+        ci = round(sum(v * c for v, c in known) / sum(v for v, _ in known), 2) if known else None
+        issued = [r.get(P.ISSUANCE) for r in group.lines if r.get(P.ISSUANCE)]
+        first = group.lines[0]
+        supplier, recipient = to_text(first.get(P.SUPPLIER)), to_text(first.get(P.RECIPIENT))
+        if register.direction(contract) == "out":
+            entity_name, counterparty_name = supplier, recipient
+        else:
+            entity_name, counterparty_name = recipient, supplier
+        tranche, action = register.insert_real_tranche(
+            db, contract, month=group.month, volume=volume, ci=ci,
+            delivery_date=max(issued) if issued else None, decide=decide,
+            tolerance=settings.get("volume_tolerance", 0.001),
+            entity_name=entity_name, counterparty_name=counterparty_name)
+        for line in group.lines:
+            line[P.TRANCHE] = tranche.get(T.NUMBER)
+        group.tranche, group.action = tranche, action
+    return groups

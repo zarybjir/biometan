@@ -42,12 +42,15 @@ Zadání a popis karet: `README.md`.
 - Vazba odchozího řádku na příchozí: `Previous PoS = <PoS_Number>#<Line>`; příchozí řádek dostane
   číslo nového PoS do `Following PoS` (`;` oddělovač). Starší řádky s vyplněným `Following PoS` bez
   `#` odkazů se berou jako plně převedené.
+- Entita (vzor čísla PoS) se hledá tolerantně (`transfer.resolve_entity_code`): kód nebo název,
+  pořadí cílová smlouva → nákupní smlouva → `default_entity`.
+- Zápis `.xlsb` přes xlwings jde do sešitu otevřeného v Excelu, pokud existuje; `Database.save`
+  hlásí chybu, když se mtime souboru nezměnil.
 - Směr smlouvy podle `Entity_Position`: `Buy` = příchozí, `Sell` = odchozí.
 - Cena: `Price_Base + (CI_Base − CI) × Price_Step`, zaokrouhleno na 2 desetinná místa.
 - Hodnoty, které na PoS chybí, se doplňují z `Settings.defaults`, ne natvrdo v kódu.
 - Skutečná data (databáze `.xlsb`, e-maily `.msg`, counterparty list) do repozitáře nepatří –
   repozitář je veřejný. Testy používají jen `tests/fixtures.py`.
-
 - `run_pos_tool.bat` nesmí vytvářet virtuální prostředí: zásady skupiny u uživatele blokují
   `python.exe` ve složce `.venv`. Používá systémový Python (`py -3` / `python`) a `pip install --user`.
 

@@ -35,6 +35,8 @@ class MainWindow(QMainWindow):
                               ("Prediction", self.prediction_tab), ("Settings", self.settings_tab)):
             self.tabs.addTab(widget, title)
         self.setCentralWidget(self.tabs)
+        self._previous_tab = self.tabs.currentWidget()
+        self.tabs.currentChanged.connect(self._tab_changed)
         self.status = QLabel()
         self.statusBar().addWidget(self.status, 1)
         state.data_changed.connect(self.update_status)
@@ -51,6 +53,36 @@ class MainWindow(QMainWindow):
                 from PySide6.QtWidgets import QMessageBox
                 QTimer.singleShot(0, lambda: QMessageBox.warning(
                     self, "Database not loaded", self.state.load_error or "Unknown error."))
+
+    def _confirm_settings(self) -> bool:
+        """Offer to save unsaved settings. Returns False to stay on the Settings tab."""
+        from PySide6.QtWidgets import QMessageBox
+        if not self.settings_tab.dirty:
+            return True
+        answer = QMessageBox.question(
+            self, "Unsaved settings", "Settings were changed but not saved. Save them now?",
+            QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save)
+        if answer == QMessageBox.Save:
+            return self.settings_tab.save(quiet=True)
+        if answer == QMessageBox.Discard:
+            self.settings_tab.load()
+            return True
+        return False
+
+    def _tab_changed(self, index: int) -> None:
+        if self._previous_tab is self.settings_tab and self.tabs.widget(index) is not self.settings_tab:
+            if not self._confirm_settings():
+                self.tabs.blockSignals(True)
+                self.tabs.setCurrentWidget(self.settings_tab)
+                self.tabs.blockSignals(False)
+                return
+        self._previous_tab = self.tabs.widget(index)
+
+    def closeEvent(self, event) -> None:
+        if self._confirm_settings():
+            event.accept()
+        else:
+            event.ignore()
 
     def set_theme(self, name: str) -> None:
         apply_theme(QApplication.instance(), name)

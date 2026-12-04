@@ -260,12 +260,17 @@ class Database:
             _recompute(sheet)
         if backup_dir:
             self._backup(Path(backup_dir), keep_backups)
+        before = self.path.stat().st_mtime
         suffix = self.path.suffix.lower()
         if suffix == ".xlsb":
             self._write_xlwings()
         else:
             self._write_openpyxl()
-        self.loaded_mtime = self.path.stat().st_mtime
+        after = self.path.stat().st_mtime
+        if after == before:
+            raise StoreError("The database file was not written (the modification time did not change). "
+                             "Check that the file is not open read-only and that you can write to the folder.")
+        self.loaded_mtime = after
 
     def _backup(self, folder: Path, keep: int) -> None:
         folder.mkdir(parents=True, exist_ok=True)
@@ -329,10 +334,15 @@ class Database:
             raise StoreError(
                 "Saving an .xlsb database needs Microsoft Excel and the 'xlwings' package "
                 "(pip install xlwings). Alternatively save the database as .xlsx.") from exc
-        app = xw.App(visible=False, add_book=False)
-        app.display_alerts = False
+        book, own_app = self._xlwings_book(xw)
         try:
-            book = app.books.open(str(self.path))
+            try:
+                read_only = bool(book.api.ReadOnly)
+            except Exception:
+                read_only = False
+            if read_only:
+                raise StoreError("The database is open read-only in Excel (probably opened by another user). "
+                                 "Close it there and repeat the change.")
             names = [sh.name for sh in book.sheets]
             for name, sheet in self.sheets.items():
                 ws = book.sheets[_match_sheet(name, names, self.path.name)]
@@ -340,16 +350,45 @@ class Database:
                 cells: dict[tuple[int, int], object] = {}
                 for excel_row, excel_col, value in self._cell_plan(sheet):
                     cells[(excel_row, excel_col)] = value
-                writable = sorted({c for _, c in cells} or
-                                  {i + 1 for i, h in enumerate(sheet.headers)
-                                   if h not in sheet.definition.read_only})
+                writable = [i + 1 for i, h in enumerate(sheet.headers)
+                            if h not in sheet.definition.read_only and not h.startswith("_col")]
                 first = sheet.header_row + 1
                 last_row = max(len(sheet.rows) + sheet.header_row, last_used)
+                if last_row < first:
+                    continue
                 for col in writable:
                     column_values = [[cells.get((r, col))] for r in range(first, last_row + 1)]
-                    if column_values:
-                        ws.range((first, col), (last_row, col)).value = column_values
+                    ws.range((first, col), (last_row, col)).value = column_values
             book.save()
-            book.close()
         finally:
+            if own_app is not None:
+                try:
+                    book.close()
+                finally:
+                    own_app.quit()
+
+    def _xlwings_book(self, xw):  # pragma: no cover - needs Excel on Windows
+        """The workbook if it is already open in Excel, otherwise open it in a hidden instance."""
+        target = os.path.normcase(os.path.abspath(self.path))
+        same_name = None
+        for app in xw.apps:
+            for book in app.books:
+                try:
+                    full = book.fullname
+                except Exception:
+                    continue
+                if "://" in full:  # OneDrive/SharePoint path reported as URL
+                    if book.name.casefold() == self.path.name.casefold():
+                        same_name = book
+                    continue
+                if os.path.normcase(os.path.abspath(full)) == target:
+                    return book, None
+        if same_name is not None:
+            return same_name, None
+        app = xw.App(visible=False, add_book=False)
+        app.display_alerts = False
+        try:
+            return app.books.open(str(self.path), update_links=False), app
+        except Exception:
             app.quit()
+            raise

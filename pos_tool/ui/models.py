@@ -157,14 +157,21 @@ class FilterProxy(QSortFilterProxyModel):
         self.column: int | None = None
         self.extra = None  # callable(row_dict) -> bool
 
+    def _refilter(self) -> None:
+        if hasattr(self, "beginFilterChange"):  # Qt 6.10+
+            self.beginFilterChange()
+            self.endFilterChange(QSortFilterProxyModel.Direction.Rows)
+        else:
+            self.invalidateRowsFilter()
+
     def set_filter(self, text: str, column: int | None) -> None:
         self.text = text.casefold().strip()
         self.column = column
-        self.invalidateRowsFilter()
+        self._refilter()
 
     def set_extra(self, predicate) -> None:
         self.extra = predicate
-        self.invalidateRowsFilter()
+        self._refilter()
 
     def filterAcceptsRow(self, source_row, source_parent):
         model = self.sourceModel()

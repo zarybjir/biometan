@@ -282,6 +282,13 @@ class ExportTab(QWidget):
             return
         selected = self.selections()
         text = f"Counterparty: {to_text(contract.get(C.COUNTERPARTY)) or '-'}"
+        source = self.current.contract if self.current else None
+        try:
+            code, label = transfer.resolve_entity_code(self.state.settings, contract, source)
+            pattern = (self.state.settings["entities"].get(code) or {}).get("pos_number_pattern") or "-"
+            text += f"\nEntity: {label}, PoS number pattern {pattern}"
+        except transfer.TransferError as exc:
+            text += f"\n{exc}"
         known = [(to_float(s.line.get(P.CI)), s.hhv) for s in selected if to_float(s.line.get(P.CI)) is not None]
         if known:
             ci = sum(c * v for c, v in known) / sum(v for _, v in known)
