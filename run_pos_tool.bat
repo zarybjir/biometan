@@ -1,30 +1,32 @@
 @echo off
-rem Starts the PoS tool. The first run creates a virtual environment (.venv) and installs packages.
+rem Starts the PoS tool with the installed Python (no virtual environment:
+rem company policies often block python.exe copied into user folders).
+rem Missing packages are installed into the user profile (pip --user).
 setlocal
 cd /d "%~dp0"
-set "VENV=.venv"
-set "PY=%VENV%\Scripts\python.exe"
-set "MARKER=%VENV%\installed.ok"
 
-if not exist "%PY%" (
-    echo Creating virtual environment...
-    py -3 -m venv "%VENV%" 2>nul
-    if not exist "%PY%" python -m venv "%VENV%"
-    if not exist "%PY%" goto :no_python
+set "PY="
+py -3 -c "import sys" >nul 2>&1
+if not errorlevel 1 set "PY=py -3"
+if not defined PY (
+    python -c "import sys" >nul 2>&1
+    if not errorlevel 1 set "PY=python"
 )
+if not defined PY goto :no_python
 
-"%PY%" -c "import sys, struct; ok = sys.version_info >= (3, 9) and struct.calcsize('P') == 8; print('Python', sys.version.split()[0], struct.calcsize('P') * 8, 'bit'); sys.exit(0 if ok else 1)"
+%PY% -c "import sys, struct; print('Python', sys.version.split()[0], struct.calcsize('P') * 8, 'bit:', sys.executable); sys.exit(0 if sys.version_info >= (3, 9) and struct.calcsize('P') == 8 else 1)"
 if errorlevel 1 goto :bad_python
 
-if not exist "%MARKER%" (
-    echo Installing packages, this takes a few minutes...
-    "%PY%" -m pip install --upgrade pip
-    "%PY%" -m pip install -r requirements.txt
+%PY% -c "import PySide6, openpyxl, pyxlsb, lxml, pandas" >nul 2>&1
+if errorlevel 1 (
+    echo Installing packages into the user profile, this takes a few minutes...
+    %PY% -m pip install --user -r requirements.txt
     if errorlevel 1 goto :pip_failed
-    echo ok> "%MARKER%"
+    %PY% -c "import PySide6, openpyxl, pyxlsb, lxml, pandas"
+    if errorlevel 1 goto :import_failed
 )
 
-"%PY%" -m pos_tool %*
+%PY% -m pos_tool %*
 if errorlevel 1 (
     echo.
     echo The application ended with an error. Details are above and in pos_tool_error.log.
@@ -34,15 +36,15 @@ exit /b
 
 :no_python
 echo.
-echo Python 3 was not found. Install 64-bit Python 3.10 or newer from python.org
-echo (tick "Add python.exe to PATH") and run this file again.
+echo Python could not be started. Either it is not installed or it is blocked by a company policy.
+echo Install 64-bit Python 3.10 or newer (python.org, or ask IT to install it into Program Files)
+echo and run this file again.
 pause
 exit /b 1
 
 :bad_python
 echo.
-echo PoS tool needs 64-bit Python 3.9 or newer (PySide6 has no 32-bit packages).
-echo Install 64-bit Python, delete the .venv folder and run this file again.
+echo PoS tool needs 64-bit Python 3.9 or newer - the Python found is shown above.
 pause
 exit /b 1
 
@@ -50,7 +52,13 @@ exit /b 1
 echo.
 echo Package installation failed - see the messages above.
 echo In a company network pip may need a proxy, e.g.:
-echo     .venv\Scripts\python -m pip install --proxy http://proxy:port -r requirements.txt
-echo After a successful installation run this file again.
+echo     py -3 -m pip install --user --proxy http://proxy:port -r requirements.txt
+pause
+exit /b 1
+
+:import_failed
+echo.
+echo The packages were installed but cannot be loaded - see the error above.
+echo A company policy may block libraries in the user profile; ask IT to allow Python packages.
 pause
 exit /b 1

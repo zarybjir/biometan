@@ -11,7 +11,7 @@ Zadání a popis karet: `README.md`.
 
 ## Příkazy
 
-- Spuštění: `python -m pos_tool [cesta_k_databázi]`
+- Spuštění: `python -m pos_tool [cesta_k_databázi]`; na Windows `run_pos_tool.bat`.
 - Testy: `python -m pytest -q` (UI testy běží offscreen; v Linuxu je potřeba `libegl1`).
 - Kontrola vzhledu bez displeje: `QT_QPA_PLATFORM=offscreen`, okno uložit přes `window.grab().save(...)`.
 
@@ -47,6 +47,9 @@ Zadání a popis karet: `README.md`.
 - Hodnoty, které na PoS chybí, se doplňují z `Settings.defaults`, ne natvrdo v kódu.
 - Skutečná data (databáze `.xlsb`, e-maily `.msg`, counterparty list) do repozitáře nepatří –
   repozitář je veřejný. Testy používají jen `tests/fixtures.py`.
+
+- `run_pos_tool.bat` nesmí vytvářet virtuální prostředí: zásady skupiny u uživatele blokují
+  `python.exe` ve složce `.venv`. Používá systémový Python (`py -3` / `python`) a `pip install --user`.
 
 ## Styl
 

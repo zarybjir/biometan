@@ -5,7 +5,7 @@ nad databází *Biomethane Register* (Excel, listy `Contracts`, `Tranches`, `PoS
 
 ## Spuštění
 
-Windows: `run_pos_tool.bat` (při prvním spuštění vytvoří `.venv` a nainstaluje balíčky).
+Windows: `run_pos_tool.bat`. Použije nainstalovaný Python (`py -3` nebo `python`) a chybějící balíčky doinstaluje do profilu uživatele (`pip install --user`). Virtuální prostředí se nepoužívá, protože firemní zásady blokují spouštění `python.exe` zkopírovaného do uživatelských složek.
 
 Ručně:
 
