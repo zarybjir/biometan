@@ -103,3 +103,16 @@ def test_create_tranche_and_unsaved_settings(window, monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Save))
     win.tabs.setCurrentWidget(win.export_tab)
     assert win.state.settings["entities"]["CEECZ"]["pos_number_pattern"] == "CZX{yyyy}{seq:03d}"
+
+
+def test_export_tranche_expands_to_pos(window):
+    win, _, _ = window
+    tab = win.export_tab
+    tab.month.setDate(QDate(2026, 11, 1))
+    tab.load()
+    top = tab.tree.topLevelItem(0)
+    assert top.childCount() == 1 and top.child(0).text(0) == "LV-TEST-001"
+    top.setExpanded(True)
+    tab.tree.setCurrentItem(top.child(0))
+    assert tab.current is not None and tab.pos_filter == "lv-test-001"
+    assert tab.lines.rowCount() == 2

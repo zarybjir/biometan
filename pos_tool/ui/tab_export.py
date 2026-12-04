@@ -51,10 +51,13 @@ class ExportTab(QWidget):
         # left: incoming tranches
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["Contract", "Supplier", "No.", "PoS", "Total [MWh]", "Untransferred [MWh]"])
-        self.tree.setRootIsDecorated(False)
         style_table(self.tree)
+        self.tree.setRootIsDecorated(True)      # a tranche expands to its PoS
+        self.tree.setIndentation(14)
+        self.tree.setToolTip("Expand a tranche to see its PoS; select a PoS to show only its lines.")
         self.tree.header().setSectionResizeMode(QHeaderView.Interactive)
         self.tree.itemSelectionChanged.connect(self.on_tranche_selected)
+        self.tree.itemExpanded.connect(lambda *_: self._fit_tree())
         for col in (2, 3, 4, 5):
             self.tree.headerItem().setTextAlignment(col, Qt.AlignRight | Qt.AlignVCenter)
         splitter.addWidget(self.tree)
@@ -129,10 +132,20 @@ class ExportTab(QWidget):
         self.load()
 
     # ------------------------------------------------------------ loading
+    @staticmethod
+    def _tranche_key(t) -> tuple:
+        return norm_key(t.tranche.get(T.CONTRACT)), to_int(t.tranche.get(T.NUMBER))
+
     def load(self) -> None:
         keep = None
+        keep_pos = getattr(self, "pos_filter", None)
         if self.current is not None:
-            keep = (norm_key(self.current.tranche.get(T.CONTRACT)), to_int(self.current.tranche.get(T.NUMBER)))
+            keep = self._tranche_key(self.current)
+        expanded = set()
+        for i in range(self.tree.topLevelItemCount()):
+            item = self.tree.topLevelItem(i)
+            if item.isExpanded() and item.data(0, Qt.UserRole) < len(self.tranches):
+                expanded.add(self._tranche_key(self.tranches[item.data(0, Qt.UserRole)]))
         self.tree.clear()
         self.tranches = []
         self.current = None
@@ -144,6 +157,8 @@ class ExportTab(QWidget):
         month = qdate_to_datetime(self.month.date())
         self.tranches = transfer.incoming_tranches(db, month, self.state.settings)
         select = None
+        index = transfer.TransferIndex(db, self.state.settings.default("hhv_lhv_coefficient"))
+        muted = self.palette().placeholderText()
         for i, t in enumerate(self.tranches):
             supplier = to_text(t.tranche.get(T.SUPPLIER)) or (t.contract or {}).get(C.COUNTERPARTY) or ""
             item = QTreeWidgetItem([
@@ -152,18 +167,47 @@ class ExportTab(QWidget):
             for col in (2, 3, 4, 5):
                 item.setTextAlignment(col, Qt.AlignRight | Qt.AlignVCenter)
             item.setData(0, Qt.UserRole, i)
+            item.setData(0, Qt.UserRole + 1, None)
             if t.remaining <= 1e-6:
                 for col in range(6):
-                    item.setForeground(col, self.palette().placeholderText())
+                    item.setForeground(col, muted)
             self.tree.addTopLevelItem(item)
-            if keep == (norm_key(t.tranche.get(T.CONTRACT)), to_int(t.tranche.get(T.NUMBER))):
+            if keep == self._tranche_key(t) and not keep_pos:
                 select = item
-        for col in range(self.tree.columnCount()):
-            self.tree.resizeColumnToContents(col)
+            # one child per PoS of the tranche
+            by_pos: dict[str, list[dict]] = {}
+            for line in t.lines:
+                by_pos.setdefault(norm_key(line.get(P.NUMBER)), []).append(line)
+            for key, lines in sorted(by_pos.items()):
+                total = sum(transfer.line_hhv(r) for r in lines)
+                remaining = sum(index.remaining(r) for r in lines)
+                feedstocks = sorted({to_text(r.get(P.FEEDSTOCK)) or "" for r in lines} - {""})
+                child = QTreeWidgetItem([
+                    to_text(lines[0].get(P.NUMBER)) or "", ", ".join(feedstocks), "", "",
+                    fmt_number(total), fmt_number(remaining)])
+                child.setToolTip(0, f"{len(lines)} line(s)")
+                for col in (3, 4, 5):
+                    child.setTextAlignment(col, Qt.AlignRight | Qt.AlignVCenter)
+                child.setData(0, Qt.UserRole, i)
+                child.setData(0, Qt.UserRole + 1, key)
+                if remaining <= 1e-6:
+                    for col in range(6):
+                        child.setForeground(col, muted)
+                item.addChild(child)
+                if keep == self._tranche_key(t) and keep_pos == key:
+                    select = child
+            if self._tranche_key(t) in expanded or (select is not None and select.parent() is item):
+                item.setExpanded(True)
+        self._fit_tree()
         if select is not None:
             self.tree.setCurrentItem(select)
         else:
             self.show_lines()
+
+    def _fit_tree(self) -> None:
+        for col in range(self.tree.columnCount()):
+            self.tree.resizeColumnToContents(col)
+        self.tree.setColumnWidth(1, min(self.tree.columnWidth(1), 160))
 
     def fill_targets(self) -> None:
         current = self.target.currentData()
@@ -181,6 +225,7 @@ class ExportTab(QWidget):
     def on_tranche_selected(self) -> None:
         items = self.tree.selectedItems()
         self.current = self.tranches[items[0].data(0, Qt.UserRole)] if items else None
+        self.pos_filter = items[0].data(0, Qt.UserRole + 1) if items else None   # PoS row selected
         self.show_lines()
 
     def show_lines(self) -> None:
@@ -195,7 +240,10 @@ class ExportTab(QWidget):
         index = transfer.TransferIndex(self.state.db, self.state.settings.default("hhv_lhv_coefficient"))
         lines = sorted(t.lines, key=lambda r: (norm_key(r.get(P.NUMBER)), to_int(r.get(P.LINE)) or 0))
         self.lines.blockSignals(True)
+        pos_filter = getattr(self, "pos_filter", None)
         for line in lines:
+            if pos_filter and norm_key(line.get(P.NUMBER)) != pos_filter:
+                continue
             available = index.remaining(line)
             if available <= 1e-6:
                 continue
