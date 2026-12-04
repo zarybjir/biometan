@@ -59,6 +59,12 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
   složka ze Settings). Pokud soubor mezitím změnil někdo jiný, uložení se odmítne a data se načtou znovu.
 - `.xlsx` / `.xlsm` se ukládá přímo, `.xlsb` přes Excel (balíček `xlwings`, pouze Windows). Je-li databáze
   otevřená v Excelu, zapíše se do otevřeného sešitu a uloží. Po uložení se kontroluje, že se soubor změnil.
+- **Rychlost**: čtení přes `python-calamine` (cca 5× rychlejší než openpyxl). Ukládají se jen změněné
+  listy a přes Excel jen změněné řádky. Bez Excelu (openpyxl) se `.xlsx` přepisuje celý, což je u velké
+  databáze pomalé. Doba načtení a posledního uložení je ve stavovém řádku.
+  Tipy: databázi mít na lokálním disku nebo rychlém síťovém disku (zálohy a zápis po síti trvají),
+  nechat ji otevřenou v Excelu (zápis jde rovnou do otevřeného sešitu), smazat prázdné naformátované
+  řádky pod daty, staré zálohy omezit v Settings (`keep_backups`).
 - Změny v Settings se ukládají tlačítkem Save settings; při odchodu z karty se neuložené změny nabídnou k uložení.
 
 ## Testy

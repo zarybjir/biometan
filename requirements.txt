@@ -3,5 +3,6 @@ openpyxl>=3.1
 pyxlsb>=1.0.10
 lxml>=5.0
 pandas>=2.0
+python-calamine>=0.2
 # Saving an .xlsb database and PDF export through Excel (Windows only):
 xlwings>=0.30; sys_platform == "win32"

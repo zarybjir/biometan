@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import os
 import shutil
+import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -68,6 +70,25 @@ def _match_sheet(name: str, available: list[str], file_name: str) -> str:
                      f"Sheets in the file: {', '.join(available)}")
 
 
+def _fingerprint(sheet: "Sheet") -> list[tuple]:
+    """Row values as tuples; used to find changed sheets and changed rows."""
+    return [tuple(row.get(h) for h in sheet.headers) for row in sheet.rows]
+
+
+def changed_row_runs(old: list[tuple], new: list[tuple]) -> list[tuple[int, int]]:
+    """0-based (start, end) runs of rows that must be written: changed or added rows,
+    plus rows that held data before and are now beyond the end (to clear them)."""
+    indices = [i for i in range(min(len(old), len(new))) if old[i] != new[i]]
+    indices += list(range(min(len(old), len(new)), max(len(old), len(new))))
+    runs: list[tuple[int, int]] = []
+    for i in indices:
+        if runs and i == runs[-1][1] + 1:
+            runs[-1] = (runs[-1][0], i)
+        else:
+            runs.append((i, i))
+    return runs
+
+
 def column_letter(index: int) -> str:
     """1-based column index -> Excel letter."""
     letters = ""
@@ -83,6 +104,7 @@ class Sheet:
         self.headers = headers
         self.rows = rows
         self.header_row = 1  # Excel row number of the header
+        self.data_end = 1 + len(rows)  # Excel row of the last data row in the file (load / last save)
 
     @property
     def name(self) -> str:
@@ -147,15 +169,18 @@ def _rows_from_matrix(definition: SheetDef, matrix: list[list]) -> Sheet:
             f"Sheet '{definition.name}' is missing columns: {', '.join(missing)}.\n"
             f"Header row {header_index + 1} contains: {found}")
     rows = []
-    for raw in matrix[header_index + 1:]:
+    data_end = header_index + 1
+    for offset, raw in enumerate(matrix[header_index + 1:]):
         values = list(raw) + [None] * (len(headers) - len(raw))
         if all(is_blank(values[i]) for i in range(len(headers))
                if headers[i] not in definition.read_only):
             continue
+        data_end = header_index + 2 + offset
         row = {h: coerce(definition.type_of(h), values[i]) for i, h in enumerate(headers)}
         rows.append(row)
     sheet = Sheet(definition, headers, rows)
     sheet.header_row = header_index + 1
+    sheet.data_end = data_end
     _recompute(sheet)
     return sheet
 
@@ -178,6 +203,9 @@ class Database:
         self.path = Path(clean_path(path))
         self.sheets: dict[str, Sheet] = {}
         self.loaded_mtime: float | None = None
+        self.snapshot: dict[str, list[tuple]] = {}   # row values per sheet at load/save
+        self.load_seconds = 0.0
+        self.save_seconds = 0.0
 
     # ------------------------------------------------------------------ load
     def load(self) -> "Database":
@@ -190,15 +218,35 @@ class Database:
         if self.path.name.startswith("~$"):
             raise StoreError(f"'{self.path.name}' is an Excel lock file, select the database itself.")
         suffix = self.path.suffix.lower()
-        if suffix == ".xlsb":
-            matrices = self._read_xlsb()
-        elif suffix in (".xlsx", ".xlsm"):
-            matrices = self._read_openpyxl()
-        else:
+        if suffix not in (".xlsb", ".xlsx", ".xlsm"):
             raise StoreError(f"Unsupported database format: {suffix}")
+        started = time.perf_counter()
+        matrices = self._read_calamine()
+        if matrices is None:
+            matrices = self._read_xlsb() if suffix == ".xlsb" else self._read_openpyxl()
         self.sheets = {name: _rows_from_matrix(d, matrices[name]) for name, d in schema.SHEETS.items()}
         self.loaded_mtime = self.path.stat().st_mtime
+        self.snapshot = {name: _fingerprint(sheet) for name, sheet in self.sheets.items()}
+        self.load_seconds = time.perf_counter() - started
         return self
+
+    def _read_calamine(self) -> dict[str, list[list]] | None:
+        """Fast reader (Rust) for .xlsb/.xlsx/.xlsm; None when the package is missing."""
+        try:
+            from python_calamine import CalamineWorkbook
+        except ImportError:
+            return None
+        workbook = CalamineWorkbook.from_path(str(self.path))
+        try:
+            out = {}
+            for name in schema.SHEETS:
+                actual = _match_sheet(name, workbook.sheet_names, self.path.name)
+                out[name] = workbook.get_sheet_by_name(actual).to_python(skip_empty_area=False)
+            return out
+        finally:
+            close = getattr(workbook, "close", None)
+            if close:
+                close()
 
     def _read_openpyxl(self) -> dict[str, list[list]]:
         import openpyxl
@@ -251,26 +299,53 @@ class Database:
         return (self.loaded_mtime is not None and self.path.exists()
                 and abs(self.path.stat().st_mtime - self.loaded_mtime) > 1e-6)
 
+    def use_excel(self) -> bool:
+        """Write through Excel when available (always for .xlsb).
+
+        Excel writes only the changed rows and keeps every workbook feature; openpyxl
+        rewrites the whole file and is used where Excel is not installed."""
+        if self.path.suffix.lower() == ".xlsb":
+            return True
+        if os.environ.get("POS_TOOL_WRITER") == "openpyxl" or not sys.platform.startswith("win"):
+            return False
+        try:
+            import xlwings  # noqa: F401
+        except ImportError:
+            return False
+        return True
+
+    def changed_sheets(self) -> list[str]:
+        return [name for name, sheet in self.sheets.items()
+                if self.snapshot.get(name) != _fingerprint(sheet)]
+
     def save(self, backup_dir: str | None = None, keep_backups: int = 20, force: bool = False) -> None:
         if not force and self.changed_on_disk():
             raise ConflictError(
                 "The database file was changed by someone else after it was loaded. "
                 "Reload the data and repeat the change.")
+        started = time.perf_counter()
         for sheet in self.sheets.values():
             _recompute(sheet)
+        changed = self.changed_sheets()
+        if not changed:
+            self.save_seconds = 0.0
+            return
         if backup_dir:
             self._backup(Path(backup_dir), keep_backups)
         before = self.path.stat().st_mtime
-        suffix = self.path.suffix.lower()
-        if suffix == ".xlsb":
-            self._write_xlwings()
+        if self.use_excel():
+            self._write_xlwings(changed)
         else:
-            self._write_openpyxl()
+            self._write_openpyxl(changed)
         after = self.path.stat().st_mtime
         if after == before:
             raise StoreError("The database file was not written (the modification time did not change). "
                              "Check that the file is not open read-only and that you can write to the folder.")
         self.loaded_mtime = after
+        for name in changed:
+            self.snapshot[name] = _fingerprint(self.sheets[name])
+            self.sheets[name].data_end = self.sheets[name].header_row + len(self.sheets[name].rows)
+        self.save_seconds = time.perf_counter() - started
 
     def _backup(self, folder: Path, keep: int) -> None:
         folder.mkdir(parents=True, exist_ok=True)
@@ -302,14 +377,15 @@ class Database:
                     value = row.get(header)
                 yield excel_row, col_index + 1, value
 
-    def _write_openpyxl(self) -> None:
+    def _write_openpyxl(self, names: list[str]) -> None:
         import openpyxl
         from copy import copy
         keep_vba = self.path.suffix.lower() == ".xlsm"
         workbook = openpyxl.load_workbook(self.path, keep_vba=keep_vba)
-        for name, sheet in self.sheets.items():
+        for name in names:
+            sheet = self.sheets[name]
             ws = workbook[_match_sheet(name, workbook.sheetnames, self.path.name)]
-            old_max = ws.max_row
+            old_max = max(sheet.data_end, sheet.header_row + len(sheet.rows))
             writable = [i + 1 for i, h in enumerate(sheet.headers)
                         if h not in sheet.definition.read_only and not h.startswith("_col")]
             for excel_row, excel_col, value in self._cell_plan(sheet):
@@ -327,7 +403,7 @@ class Database:
         workbook.save(tmp)
         os.replace(tmp, self.path)
 
-    def _write_xlwings(self) -> None:  # pragma: no cover - needs Excel on Windows
+    def _write_xlwings(self, names: list[str]) -> None:  # pragma: no cover - needs Excel on Windows
         try:
             import xlwings as xw
         except ImportError as exc:
@@ -335,6 +411,8 @@ class Database:
                 "Saving an .xlsb database needs Microsoft Excel and the 'xlwings' package "
                 "(pip install xlwings). Alternatively save the database as .xlsx.") from exc
         book, own_app = self._xlwings_book(xw)
+        app = book.app
+        old_calc, old_screen = None, None
         try:
             try:
                 read_only = bool(book.api.ReadOnly)
@@ -343,24 +421,50 @@ class Database:
             if read_only:
                 raise StoreError("The database is open read-only in Excel (probably opened by another user). "
                                  "Close it there and repeat the change.")
-            names = [sh.name for sh in book.sheets]
-            for name, sheet in self.sheets.items():
-                ws = book.sheets[_match_sheet(name, names, self.path.name)]
-                last_used = ws.used_range.last_cell.row
-                cells: dict[tuple[int, int], object] = {}
-                for excel_row, excel_col, value in self._cell_plan(sheet):
-                    cells[(excel_row, excel_col)] = value
-                writable = [i + 1 for i, h in enumerate(sheet.headers)
-                            if h not in sheet.definition.read_only and not h.startswith("_col")]
+            try:
+                old_calc, old_screen = app.calculation, app.screen_updating
+                app.calculation = "manual"
+                app.screen_updating = False
+            except Exception:
+                pass
+            sheet_names = [sh.name for sh in book.sheets]
+            for name in names:
+                sheet = self.sheets[name]
+                ws = book.sheets[_match_sheet(name, sheet_names, self.path.name)]
                 first = sheet.header_row + 1
-                last_row = max(len(sheet.rows) + sheet.header_row, last_used)
-                if last_row < first:
-                    continue
-                for col in writable:
-                    column_values = [[cells.get((r, col))] for r in range(first, last_row + 1)]
-                    ws.range((first, col), (last_row, col)).value = column_values
+                width = len(sheet.headers)
+                planned: dict[int, list] = {}
+                for excel_row, excel_col, value in self._cell_plan(sheet):
+                    planned.setdefault(excel_row, [None] * width)[excel_col - 1] = value
+                old = self.snapshot.get(name, [])
+                if sheet.data_end > first + len(old) - 1:
+                    # blank rows inside the data at load: positions shifted, rewrite the whole area
+                    runs = [(0, max(len(sheet.rows), sheet.data_end - first + 1) - 1)]
+                else:
+                    runs = changed_row_runs(old, _fingerprint(sheet))
+                writable = [i for i, h in enumerate(sheet.headers)
+                            if h not in sheet.definition.read_only and not h.startswith("_col")]
+                col_runs, start = [], None
+                for i in range(width + 1):
+                    inside = i in writable
+                    if inside and start is None:
+                        start = i
+                    elif not inside and start is not None:
+                        col_runs.append((start, i - 1))
+                        start = None
+                for r0, r1 in runs:
+                    rows = [planned.get(first + r, [None] * width) for r in range(r0, r1 + 1)]
+                    for a, b in col_runs:
+                        ws.range((first + r0, a + 1), (first + r1, b + 1)).value = [row[a:b + 1] for row in rows]
             book.save()
         finally:
+            try:
+                if old_calc is not None:
+                    app.calculation = old_calc
+                if old_screen is not None:
+                    app.screen_updating = old_screen
+            except Exception:
+                pass
             if own_app is not None:
                 try:
                     book.close()

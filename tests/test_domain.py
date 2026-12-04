@@ -253,3 +253,43 @@ def test_tranche_from_pos_by_contract_and_month(db_path, settings):
     result = transfer.create_tranches_from_pos(db, settings, lines)
     assert [(g.tranche[T.NUMBER], g.tranche[T.QUANTITY]) for g in result] == [(1, 200.0), (2, 800.0)]
     assert lines[1][P.TRANCHE] == 1 and lines[0][P.TRANCHE] == 2
+
+
+def test_save_only_changed_and_clear_gaps(db_path):
+    wb = openpyxl.load_workbook(db_path)
+    ws = wb["PoS"]
+    ws.insert_rows(3, 2)        # two blank rows between the PoS lines
+    wb.save(db_path)
+    db = Database(db_path).load()
+    assert db.pos.data_end == 5 and len(db.pos.rows) == 2
+    mtime = db_path.stat().st_mtime
+    db.save()                   # nothing changed -> file untouched
+    assert db_path.stat().st_mtime == mtime
+    db.pos.rows.pop()           # delete the last line -> row 5 must be cleared
+    db.save()
+    assert db.changed_sheets() == []
+    again = Database(db_path).load()
+    assert len(again.pos.rows) == 1
+    assert openpyxl.load_workbook(db_path)["PoS"].cell(row=5, column=1).value is None
+
+
+def test_readers_agree(db_path):
+    import pos_tool.store as store
+    fast = Database(db_path).load()
+    original = store.Database._read_calamine
+    store.Database._read_calamine = lambda self: None
+    try:
+        slow = Database(db_path).load()
+    finally:
+        store.Database._read_calamine = original
+    for name in fast.sheets:
+        assert fast.sheets[name].rows == slow.sheets[name].rows, name
+
+
+def test_changed_row_runs():
+    from pos_tool.store import changed_row_runs
+    old = [(1,), (2,), (3,), (4,)]
+    new = [(1,), (9,), (3,), (4,), (5,), (6,)]
+    assert changed_row_runs(old, new) == [(1, 1), (4, 5)]
+    assert changed_row_runs(old, old[:2]) == [(2, 3)]
+    assert changed_row_runs(old, old) == []

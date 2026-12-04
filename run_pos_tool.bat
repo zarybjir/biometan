@@ -17,12 +17,12 @@ if not defined PY goto :no_python
 %PY% -c "import sys, struct; print('Python', sys.version.split()[0], struct.calcsize('P') * 8, 'bit:', sys.executable); sys.exit(0 if sys.version_info >= (3, 9) and struct.calcsize('P') == 8 else 1)"
 if errorlevel 1 goto :bad_python
 
-%PY% -c "import PySide6, openpyxl, pyxlsb, lxml, pandas" >nul 2>&1
+%PY% -c "import PySide6, openpyxl, pyxlsb, lxml, pandas, python_calamine" >nul 2>&1
 if errorlevel 1 (
     echo Installing packages into the user profile, this takes a few minutes...
     %PY% -m pip install --user -r requirements.txt
     if errorlevel 1 goto :pip_failed
-    %PY% -c "import PySide6, openpyxl, pyxlsb, lxml, pandas"
+    %PY% -c "import PySide6, openpyxl, pyxlsb, lxml, pandas, python_calamine"
     if errorlevel 1 goto :import_failed
 )
 

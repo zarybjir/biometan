@@ -90,7 +90,8 @@ def main(argv: list[str] | None = None) -> int:
     state.reload()
     if state.db is not None:
         step(f"Database loaded: contracts {len(state.db.contracts.rows)}, "
-             f"tranches {len(state.db.tranches.rows)}, PoS lines {len(state.db.pos.rows)}")
+             f"tranches {len(state.db.tranches.rows)}, PoS lines {len(state.db.pos.rows)} "
+             f"(read {state.db.load_seconds:.1f} s)")
     else:
         step(f"Database not loaded: {state.load_error}")
     step("Building the window")

@@ -154,7 +154,9 @@ class MainWindow(QMainWindow):
             return
         db = self.state.db
         text = (f"{db.path}  |  contracts {len(db.contracts.rows)}, tranches {len(db.tranches.rows)}, "
-                f"PoS lines {len(db.pos.rows)}")
+                f"PoS lines {len(db.pos.rows)}  |  loaded in {db.load_seconds:.1f} s")
+        if db.save_seconds:
+            text += f", last save {db.save_seconds:.1f} s"
         if self.state.parties_error:
             text += f"  |  counterparty list: {self.state.parties_error}"
         self.status.setText(text)

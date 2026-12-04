@@ -19,8 +19,9 @@ Zadání a popis karet: `README.md`.
 
 - `pos_tool/schema.py` – názvy sloupců 1:1 podle hlavičky v Excelu (včetně překlepů jako
   `Total emmissions`, `low ILUC risk ` s mezerou na konci), typy sloupců, povinné sloupce, vzorce.
-- `pos_tool/store.py` – načtení/uložení databáze. Čtení `.xlsx/.xlsm` (openpyxl) a `.xlsb` (pyxlsb),
-  zápis `.xlsx/.xlsm` přes openpyxl, `.xlsb` přes xlwings (Excel). Zálohy, kontrola změny souboru (mtime).
+- `pos_tool/store.py` – načtení/uložení databáze. Čtení přes python-calamine (rychlé), záložně
+  pyxlsb/openpyxl. Zápis přes xlwings (Excel; vždy u `.xlsb`, u `.xlsx` na Windows s Excelem),
+  jinak openpyxl. Zálohy, kontrola změny souboru (mtime).
 - `pos_tool/domain/register.py` – smlouvy a tranše: cena podle CI, předběžné tranše, nahrazování.
 - `pos_tool/domain/transfer.py` – export (převod certifikátů), nepřevedené objemy, číslování PoS.
 - `pos_tool/domain/analytics.py` – Overview a Prediction (pandas).
@@ -44,6 +45,8 @@ Zadání a popis karet: `README.md`.
   `#` odkazů se berou jako plně převedené.
 - Entita (vzor čísla PoS) se hledá tolerantně (`transfer.resolve_entity_code`): kód nebo název,
   pořadí cílová smlouva → nákupní smlouva → `default_entity`.
+- Ukládají se jen změněné listy (porovnání se `snapshot` z načtení); přes Excel jen změněné
+  řádky, blokově, s vypnutým přepočtem. openpyxl vždy přepisuje celý soubor (pomalé).
 - Zápis `.xlsb` přes xlwings jde do sešitu otevřeného v Excelu, pokud existuje; `Database.save`
   hlásí chybu, když se mtime souboru nezměnil.
 - Směr smlouvy podle `Entity_Position`: `Buy` = příchozí, `Sell` = odchozí.
