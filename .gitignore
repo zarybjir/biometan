@@ -9,3 +9,4 @@ _backup_pos_tool/
 ~tmp_*
 ~$*
 pos_tool_error.log
+pos_tool_crash.log

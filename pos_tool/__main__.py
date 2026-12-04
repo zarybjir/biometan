@@ -1,7 +1,9 @@
 """Start the PoS tool: python -m pos_tool [database]"""
 from __future__ import annotations
 
+import faulthandler
 import sys
+import time
 import traceback
 from datetime import datetime
 from pathlib import Path
@@ -34,7 +36,31 @@ def _excepthook(kind, value, tb) -> None:
         pass
 
 
+_START = time.perf_counter()
+_FAULT_LOG = None
+
+
+def step(text: str) -> None:
+    """Progress of the start-up in the console window."""
+    if sys.stdout:
+        print(f"[{time.perf_counter() - _START:5.1f} s] {text}", flush=True)
+
+
+def _enable_faulthandler() -> None:
+    """Native crashes (e.g. inside Qt) are written to the console and to the log file."""
+    global _FAULT_LOG
+    try:
+        if sys.stderr:
+            faulthandler.enable(sys.stderr)
+        _FAULT_LOG = LOG_FILE.with_name("pos_tool_crash.log").open("a", encoding="utf-8")
+        faulthandler.enable(_FAULT_LOG)
+    except (OSError, ValueError, AttributeError):
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _enable_faulthandler()
+    step("Starting PoS tool")
     try:
         from PySide6.QtWidgets import QApplication
     except ImportError as exc:
@@ -44,23 +70,38 @@ def main(argv: list[str] | None = None) -> int:
         log_error(traceback.format_exc() + "\n" + text)
         return 1
 
+    step("Loading modules")
     from .config import Settings
     from .ui.main_window import MainWindow
     from .ui.state import AppState
     from .ui.theme import apply_theme
 
     args = list(sys.argv[1:] if argv is None else argv)
+    step("Starting Qt")
     app = QApplication.instance() or QApplication(sys.argv)
     sys.excepthook = _excepthook
     settings = Settings.load()
+    step(f"Settings: {settings.path}")
     if args:
         settings["database_path"] = args[0]
     apply_theme(app, settings.get("theme", "light"))
     state = AppState(settings)
+    step(f"Loading database: {settings.get('database_path') or '(not set)'}")
     state.reload()
+    if state.db is not None:
+        step(f"Database loaded: contracts {len(state.db.contracts.rows)}, "
+             f"tranches {len(state.db.tranches.rows)}, PoS lines {len(state.db.pos.rows)}")
+    else:
+        step(f"Database not loaded: {state.load_error}")
+    step("Building the window")
     window = MainWindow(state)
     window.show()
-    return app.exec()
+    window.raise_()
+    window.activateWindow()
+    step("Window open - this console can stay in the background, closing it closes the app")
+    result = app.exec()
+    step(f"Closed (exit code {result})")
+    return result
 
 
 def run() -> int:
