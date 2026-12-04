@@ -1,7 +1,10 @@
 """Main window with the tab bar."""
 from __future__ import annotations
 
-from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QTabWidget
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (
+    QApplication, QHBoxLayout, QLabel, QMainWindow, QStackedWidget, QTabBar, QVBoxLayout, QWidget,
+)
 
 from .. import __version__
 from .state import AppState
@@ -13,14 +16,72 @@ from .tabs_sheets import CertificatesTab, ContractsTab, TranchesTab
 from .theme import apply_theme
 
 
+class NavTabs(QWidget):
+    """Header bar with the application title and tabs, pages below (QTabWidget-like API)."""
+
+    currentChanged = Signal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        header = QWidget()
+        header.setObjectName("appHeader")
+        header.setAttribute(Qt.WA_StyledBackground, True)
+        bar = QHBoxLayout(header)
+        bar.setContentsMargins(20, 0, 20, 0)
+        bar.setSpacing(24)
+        title = QLabel("PoS tool")
+        title.setObjectName("appTitle")
+        subtitle = QLabel("Biomethane register")
+        subtitle.setObjectName("appSubtitle")
+        names = QVBoxLayout()
+        names.setContentsMargins(0, 8, 0, 8)
+        names.setSpacing(0)
+        names.addWidget(title)
+        names.addWidget(subtitle)
+        bar.addLayout(names)
+        self.bar = QTabBar()
+        self.bar.setDrawBase(False)
+        self.bar.setExpanding(False)
+        self.bar.setCursor(Qt.PointingHandCursor)
+        bar.addWidget(self.bar, 0, Qt.AlignBottom)
+        bar.addStretch(1)
+        layout.addWidget(header)
+        self.stack = QStackedWidget()
+        layout.addWidget(self.stack, 1)
+        self.bar.currentChanged.connect(self._changed)
+
+    def addTab(self, widget: QWidget, title: str) -> None:
+        widget.setObjectName("page")
+        widget.setAttribute(Qt.WA_StyledBackground, True)
+        if widget.layout() is not None:
+            widget.layout().setContentsMargins(20, 16, 20, 16)
+        self.stack.addWidget(widget)
+        self.bar.addTab(title)
+
+    def _changed(self, index: int) -> None:
+        self.stack.setCurrentIndex(index)
+        self.currentChanged.emit(index)
+
+    def setCurrentWidget(self, widget: QWidget) -> None:
+        self.bar.setCurrentIndex(self.stack.indexOf(widget))
+
+    def currentWidget(self) -> QWidget:
+        return self.stack.currentWidget()
+
+    def widget(self, index: int) -> QWidget:
+        return self.stack.widget(index)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, state: AppState):
         super().__init__()
         self.state = state
         self.setWindowTitle(f"PoS tool {__version__}")
         self.resize(1500, 900)
-        self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
+        self.tabs = NavTabs()
         self.import_tab = ImportTab(state)
         self.export_tab = ExportTab(state)
         self.certificates_tab = CertificatesTab(state)

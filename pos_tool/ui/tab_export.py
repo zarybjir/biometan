@@ -15,6 +15,7 @@ from ..domain import register, transfer
 from ..schema import C, P, T
 from ..util import fmt_month, fmt_number, norm_key, to_float, to_int, to_text
 from .state import AppState
+from .theme import style_table
 from .widgets import button, date_edit, month_edit, qdate_to_datetime
 
 LINE_COLUMNS = ["", "PoS", "Line", "Feedstock", "Dispatch date", "CI", "LHV [MWh]", "HHV [MWh]",
@@ -50,9 +51,11 @@ class ExportTab(QWidget):
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["Contract", "Supplier", "No.", "PoS", "Total [MWh]", "Untransferred [MWh]"])
         self.tree.setRootIsDecorated(False)
-        self.tree.setAlternatingRowColors(True)
+        style_table(self.tree)
         self.tree.header().setSectionResizeMode(QHeaderView.Interactive)
         self.tree.itemSelectionChanged.connect(self.on_tranche_selected)
+        for col in (2, 3, 4, 5):
+            self.tree.headerItem().setTextAlignment(col, Qt.AlignRight | Qt.AlignVCenter)
         splitter.addWidget(self.tree)
 
         # middle: certificates
@@ -61,10 +64,12 @@ class ExportTab(QWidget):
         mid_layout.setContentsMargins(0, 0, 0, 0)
         self.lines = QTableWidget(0, len(LINE_COLUMNS))
         self.lines.setHorizontalHeaderLabels(LINE_COLUMNS)
+        for col in (2, 5, 6, 7, 8, 9):
+            self.lines.horizontalHeaderItem(col).setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.lines.verticalHeader().setVisible(False)
         self.lines.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.lines.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.lines.setAlternatingRowColors(True)
+        style_table(self.lines)
         self.lines.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         self.lines.horizontalHeader().setStretchLastSection(True)
         self.lines.itemChanged.connect(self.on_check_changed)
@@ -109,7 +114,8 @@ class ExportTab(QWidget):
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 6)
         splitter.setStretchFactor(2, 2)
-        splitter.setSizes([430, 760, 330])
+        splitter.setSizes([520, 640, 340])
+        right.setMaximumWidth(420)
         layout.addWidget(splitter, 1)
 
         self.load_btn.clicked.connect(self.load)
@@ -208,6 +214,10 @@ class ExportTab(QWidget):
             self.lines.setItem(r, 7, num_item(transfer.line_hhv(line)))
             self.lines.setItem(r, 8, num_item(available))
             spin = QDoubleSpinBox()
+            spin.setButtonSymbols(QDoubleSpinBox.NoButtons)
+            spin.setFrame(False)
+            spin.setAlignment(Qt.AlignRight)
+            spin.setObjectName("cellEditor")
             spin.setDecimals(3)
             spin.setRange(0, available)
             spin.setValue(0)

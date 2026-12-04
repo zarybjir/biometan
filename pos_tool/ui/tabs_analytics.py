@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from ..domain import analytics
 from .models import FrameModel
 from .state import AppState
+from .theme import style_table
 from .widgets import button, card, month_edit, qdate_to_datetime
 
 
@@ -72,8 +73,7 @@ def with_total(frame: pd.DataFrame, label_column: str) -> pd.DataFrame:
 
 
 def setup_table(view: QTableView) -> None:
-    view.setAlternatingRowColors(True)
-    view.verticalHeader().setVisible(False)
+    style_table(view)
     view.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
 
 

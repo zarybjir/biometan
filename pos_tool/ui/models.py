@@ -88,6 +88,11 @@ class SheetModel(QAbstractTableModel):
         return self.columns[index] if 0 <= index < len(self.columns) else None
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if role == Qt.TextAlignmentRole and orientation == Qt.Horizontal and self.sheet:
+            name = self.column_name(section)
+            if name and self.sheet.type_of(name) in (schema.NUMBER, schema.INT):
+                return int(Qt.AlignRight | Qt.AlignVCenter)
+            return int(Qt.AlignLeft | Qt.AlignVCenter)
         if role != Qt.DisplayRole:
             return None
         if orientation == Qt.Vertical:
@@ -214,6 +219,9 @@ class FrameModel(QAbstractTableModel):
         return 0 if parent.isValid() else len(self.frame.columns)
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if role == Qt.TextAlignmentRole and orientation == Qt.Horizontal and len(self.frame.columns) > section:
+            numeric = pd.api.types.is_numeric_dtype(self.frame[self.frame.columns[section]])
+            return int((Qt.AlignRight if numeric else Qt.AlignLeft) | Qt.AlignVCenter)
         if role != Qt.DisplayRole:
             return None
         if orientation == Qt.Horizontal:

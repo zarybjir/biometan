@@ -8,7 +8,7 @@ from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QDate
+from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
     QMessageBox, QTableWidget, QVBoxLayout,
@@ -19,6 +19,7 @@ from ..domain import register, transfer
 from ..domain.counterparties import check_pos_row
 from ..schema import C, P, T
 from ..util import add_months, fmt_month, norm_key, to_float, to_int, to_text
+from .theme import style_table
 from .widgets import SheetTab, button, month_edit, qdate_to_datetime
 
 
@@ -234,13 +235,18 @@ class PlanPanel(QGroupBox):
         layout = QVBoxLayout(self)
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["Date", "Volume [MWh]", "CI"])
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(0, QHeaderView.Fixed)
+        header.setSectionResizeMode(1, QHeaderView.Stretch)
+        header.setSectionResizeMode(2, QHeaderView.Fixed)
+        self.table.setColumnWidth(0, 120)
+        self.table.setColumnWidth(2, 90)
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        style_table(self.table, 38)
         layout.addWidget(self.table, 1)
         buttons = QHBoxLayout()
         self.add_btn = button("Add row")
-        self.delete_btn = button("Delete row")
+        self.delete_btn = button("Delete row", variant="danger")
         buttons.addWidget(self.add_btn)
         buttons.addWidget(self.delete_btn)
         buttons.addStretch(1)
@@ -264,14 +270,22 @@ class PlanPanel(QGroupBox):
         row = self.table.rowCount()
         self.table.insertRow(row)
         date = month_edit(month)
+        date.setFrame(False)
         vol = QDoubleSpinBox()
+        vol.setButtonSymbols(QDoubleSpinBox.NoButtons)
+        vol.setFrame(False)
         vol.setRange(0, 1e9)
         vol.setDecimals(3)
         vol.setValue(volume or 0.0)
         ci_box = QDoubleSpinBox()
+        ci_box.setButtonSymbols(QDoubleSpinBox.NoButtons)
+        ci_box.setFrame(False)
         ci_box.setRange(-1000, 1000)
         ci_box.setDecimals(2)
         ci_box.setValue(ci if ci is not None else 0.0)
+        for widget in (date, vol, ci_box):
+            widget.setMinimumWidth(0)
+            widget.setObjectName("cellEditor")
         self.table.setCellWidget(row, 0, date)
         self.table.setCellWidget(row, 1, vol)
         self.table.setCellWidget(row, 2, ci_box)
@@ -313,7 +327,7 @@ class ContractsTab(SheetTab):
     def __init__(self, state, parent=None):
         super().__init__(state, parent)
         self.plan = PlanPanel()
-        self.plan.setMinimumWidth(320)
+        self.plan.setMinimumWidth(380)
         self.editor_row.addWidget(self.plan)
 
     def on_editor_opened(self) -> None:

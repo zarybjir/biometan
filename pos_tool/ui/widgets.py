@@ -14,12 +14,16 @@ from ..store import Sheet, coerce
 from ..util import is_blank, norm_key
 from .models import FilterProxy, SheetModel, display
 from .state import AppState
+from .theme import style_table
 
 
-def button(text: str, primary: bool = False, tooltip: str | None = None) -> QPushButton:
+def button(text: str, primary: bool = False, tooltip: str | None = None, variant: str | None = None) -> QPushButton:
+    """Push button; variant: primary, danger or ghost."""
     widget = QPushButton(text)
-    if primary:
-        widget.setProperty("primary", True)
+    kind = variant or ("primary" if primary else None)
+    if kind:
+        widget.setProperty("variant", kind)
+    widget.setCursor(Qt.PointingHandCursor)
     if tooltip:
         widget.setToolTip(tooltip)
     return widget
@@ -51,7 +55,8 @@ def card(title: str) -> tuple[QFrame, QLabel]:
     frame = QFrame()
     frame.setObjectName("card")
     layout = QVBoxLayout(frame)
-    layout.setContentsMargins(12, 10, 12, 10)
+    layout.setContentsMargins(16, 14, 16, 14)
+    layout.setSpacing(4)
     caption = QLabel(title)
     caption.setObjectName("cardTitle")
     value = QLabel("-")
@@ -86,11 +91,10 @@ class FilterBar(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Filter (all words must match)")
+        self.search.setPlaceholderText("Search…  (all words must match)")
         self.search.setClearButtonEnabled(True)
         self.column = QComboBox()
         self.column.setMinimumWidth(180)
-        layout.addWidget(QLabel("Filter:"))
         layout.addWidget(self.search, 1)
         layout.addWidget(QLabel("in"))
         layout.addWidget(self.column)
@@ -129,7 +133,9 @@ class RecordEditor(QWidget):
         scroll.setFrameShape(QFrame.NoFrame)
         host = QWidget()
         self.form = QFormLayout(host)
-        self.form.setLabelAlignment(Qt.AlignRight)
+        self.form.setLabelAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.form.setHorizontalSpacing(14)
+        self.form.setVerticalSpacing(8)
         scroll.setWidget(host)
         outer.addWidget(scroll, 1)
         self.build(sheet)
@@ -203,10 +209,12 @@ class SheetTab(QWidget):
         self.is_new = False
 
         layout = QVBoxLayout(self)
+        layout.setSpacing(12)
         self.toolbar = QHBoxLayout()
+        self.toolbar.setSpacing(8)
         self.add_btn = button("Add new")
         self.edit_btn = button("Edit")
-        self.delete_btn = button("Delete")
+        self.delete_btn = button("Delete", variant="danger")
         for widget in (self.add_btn, self.edit_btn, self.delete_btn):
             self.toolbar.addWidget(widget)
         self.toolbar.addStretch(1)
@@ -228,16 +236,17 @@ class SheetTab(QWidget):
         self.table.sortByColumn(-1, Qt.AscendingOrder)  # workbook order until a header is clicked
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.table.setAlternatingRowColors(True)
-        self.table.verticalHeader().setDefaultSectionSize(24)
+        style_table(self.table)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.doubleClicked.connect(lambda *_: self.edit_selected())
         self.splitter.addWidget(self.table)
 
         self.side = QWidget()
+        self.side.setObjectName("panel")
         side_layout = QVBoxLayout(self.side)
-        side_layout.setContentsMargins(6, 0, 0, 0)
+        side_layout.setContentsMargins(16, 14, 16, 14)
+        side_layout.setSpacing(10)
         self.side_layout = side_layout
         self.editor: RecordEditor | None = None
         self.editor_host = QVBoxLayout()
@@ -247,8 +256,8 @@ class SheetTab(QWidget):
         buttons = QHBoxLayout()
         self.save_btn = button("Save", primary=True)
         self.refresh_btn = button("Refresh", tooltip="Discard unsaved changes")
-        self.side_delete_btn = button("Delete")
-        self.close_btn = button("Close")
+        self.side_delete_btn = button("Delete", variant="danger")
+        self.close_btn = button("Close", variant="ghost")
         for widget in (self.save_btn, self.refresh_btn, self.side_delete_btn, self.close_btn):
             buttons.addWidget(widget)
         side_layout.addLayout(buttons)
