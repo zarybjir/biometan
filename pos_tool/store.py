@@ -459,14 +459,15 @@ class Database:
                 writable=[i for i, h in enumerate(sheet.headers)
                           if h not in definition.read_only and not h.startswith("_col")],
                 formulas={i for i, h in enumerate(sheet.headers) if h in definition.formulas},
-                old_rows=old, new_rows=_fingerprint(sheet), row_numbers=sheet.row_numbers)
+                old_rows=old, new_rows=_fingerprint(sheet), row_numbers=sheet.row_numbers,
+                next_row=max(sheet.data_end, sheet.header_row) + 1)
             plans[name] = sqlwriter.statements(change)
         safety = backup
         if safety is None:
             safety = self.path.with_name(f"~tmp_{self.path.name}")
             shutil.copy2(self.path, safety)
         try:
-            sqlwriter.execute(str(self.path), [sql for name in names for sql in plans[name]])
+            sqlwriter.execute(str(self.path), [item for name in names for item in plans[name]])
             self._verify(names)
         except sqlwriter.SqlWriterUnavailable:
             raise

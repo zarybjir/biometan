@@ -65,10 +65,14 @@ class SheetChange:
     old_rows: list[tuple]           # row values at load / last save
     new_rows: list[tuple]           # row values now
     row_numbers: list[int]          # Excel row of each old row
+    next_row: int = 0               # first free Excel row below the data (0: after the last old row)
 
 
-def statements(change: SheetChange) -> list[str]:
-    """SQL statements that turn old_rows into new_rows in the file."""
+def statements(change: SheetChange) -> list:
+    """SQL statements that turn old_rows into new_rows in the file.
+
+    An item is a statement or a tuple of alternatives tried in order (new rows: UPDATE of the
+    free row below the data, else INSERT; drivers differ in what they accept)."""
     last = column_letter(change.width)
     table = change.sheet_name.replace("]", "")
     out: list[str] = []
@@ -90,8 +94,14 @@ def statements(change: SheetChange) -> list[str]:
                 continue
             names = ", ".join(f"F{c + 1}" for c in columns)
             values = ", ".join(literal(row[c]) for c in columns)
-            first = change.row_numbers[0] if change.row_numbers else 1
-            out.append(f"INSERT INTO [{table}$A{first}:{last}] ({names}) VALUES ({values})")
+            start = change.next_row or ((change.row_numbers[-1] + 1) if change.row_numbers else 2)
+            excel_row = start + i - len(old)
+            sets = ", ".join(f"F{c + 1}={literal(row[c])}" for c in columns)
+            out.append((
+                f"UPDATE [{table}$A{excel_row}:{last}{excel_row}] SET {sets}",
+                f"INSERT INTO [{table}$A1:{last}1048576] ({names}) VALUES ({values})",
+                f"INSERT INTO [{table}$] ({names}) VALUES ({values})",
+            ))
     return out
 
 
@@ -123,13 +133,27 @@ def connect(path: str):  # pragma: no cover - needs Windows with the ACE provide
     raise SqlWriterUnavailable("ACE OLEDB provider not available (" + "; ".join(errors) + ")")
 
 
-def execute(path: str, sql: list[str]) -> None:  # pragma: no cover - needs Windows with the ACE provider
+def execute(path: str, sql: list) -> None:  # pragma: no cover - needs Windows with the ACE provider
     connection = connect(path)
     try:
-        for statement in sql:
-            try:
-                connection.Execute(statement)
-            except Exception as exc:
-                raise RuntimeError(f"SQL statement failed: {statement[:300]}\n{exc}") from exc
+        for item in sql:
+            alternatives = item if isinstance(item, tuple) else (item,)
+            errors = []
+            for statement in alternatives:
+                try:
+                    connection.Execute(statement)
+                    break
+                except Exception as exc:
+                    errors.append(f"{statement[:200]}\n  -> {_short(exc)}")
+            else:
+                raise RuntimeError("SQL statement failed:\n" + "\n".join(errors))
     finally:
         connection.Close()
+
+
+def _short(exc: Exception) -> str:
+    """The driver's message from a COM error, without the codes around it."""
+    args = getattr(exc, "args", ())
+    if len(args) >= 3 and isinstance(args[2], tuple) and len(args[2]) >= 3 and args[2][2]:
+        return str(args[2][2])
+    return str(exc)

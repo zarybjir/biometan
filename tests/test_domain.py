@@ -322,7 +322,8 @@ def _fake_ace(path, sql):
         return float(text) if any(c in text for c in ".eE") else int(text)
 
     wb = openpyxl.load_workbook(path)
-    for statement in sql:
+    for item in sql:
+        statement = item[0] if isinstance(item, tuple) else item   # first alternative
         m = re.match(r"UPDATE \[(.+)\$A(\d+):[A-Z]+\d+\] SET (.*)$", statement)
         if m:
             ws, row = wb[m.group(1)], int(m.group(2))
@@ -346,7 +347,9 @@ def test_sql_statements_only_changed_cells():
     assert statements(change) == [
         "UPDATE [PoS$A2:C2] SET F2=7",
         "UPDATE [PoS$A4:C4] SET F1='c'",
-        "INSERT INTO [PoS$A2:C] (F1, F3) VALUES ('d', 1)"]
+        ("UPDATE [PoS$A5:C5] SET F1='d', F3=1",
+         "INSERT INTO [PoS$A1:C1048576] (F1, F3) VALUES ('d', 1)",
+         "INSERT INTO [PoS$] (F1, F3) VALUES ('d', 1)")]
     assert literal("O'Neil") == "'O''Neil'"
     assert literal(datetime(2026, 3, 1)) == "#2026-03-01 00:00:00#"
     assert literal(float("nan")) == "NULL"
@@ -450,3 +453,16 @@ def test_transfer_asks_for_missing_information(db_path, settings):
                           target_contract_number="S-001", issue_date=datetime(2026, 12, 3),
                           ask=lambda *_: None)
     assert len(db.pos.rows) == before
+
+
+def test_transfer_accepts_rounded_full_volume(db_path, settings, parties):
+    db = Database(db_path).load()
+    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+    line = incoming.lines[0]
+    line[P.HHV] = 497.0299996                      # stored with more decimals than shown
+    result = transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
+                               selections=[transfer.Selection(line, 497.030)],
+                               target_contract_number="S-001", issue_date=datetime(2026, 12, 3),
+                               decide=lambda *_: True)
+    assert result.new_rows[0][P.HHV] == pytest.approx(497.03)
+    assert transfer.TransferIndex(db).remaining(line) == pytest.approx(0, abs=1e-9)

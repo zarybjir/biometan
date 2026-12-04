@@ -25,6 +25,7 @@ from .counterparties import CounterpartyList, Party
 from .missing import Ask, Cancelled, Question  # noqa: F401  (Cancelled re-exported for the UI)
 
 EPS = 1e-6
+ROUNDING = 0.0005   # MWh; volumes are entered and shown with 3 decimals
 
 
 def line_ref(row: dict) -> str:
@@ -217,7 +218,9 @@ def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
     index = TransferIndex(db, coefficient_default)
     for sel in selections:
         remaining = index.remaining(sel.line)
-        if sel.hhv > remaining + 1e-6:
+        if sel.hhv > remaining and sel.hhv - remaining < ROUNDING:
+            sel.hhv = remaining        # the volume field shows 3 decimals; take the exact rest
+        if sel.hhv > remaining + 1e-9:
             raise TransferError(
                 f"{line_ref(sel.line)}: requested {sel.hhv:.3f} MWh, available {remaining:.3f} MWh.")
 
