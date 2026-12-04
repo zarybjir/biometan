@@ -302,10 +302,13 @@ class SheetTab(QWidget):
                 self.editor.build(sheet)
                 if self.current is not None:
                     self.editor.load(self.current)
-        self.table.resizeColumnsToContents()
-        for column in range(self.model.columnCount()):
-            if self.table.columnWidth(column) > 260:
-                self.table.setColumnWidth(column, 260)
+        layout_key = (id(sheet), tuple(self.model.columns))
+        if layout_key != getattr(self, "_sized_for", None):   # keep widths on refresh
+            self._sized_for = layout_key
+            self.table.resizeColumnsToContents()
+            for column in range(self.model.columnCount()):
+                if self.table.columnWidth(column) > 260:
+                    self.table.setColumnWidth(column, 260)
         for widget in (self.add_btn, self.edit_btn, self.delete_btn):
             widget.setEnabled(sheet is not None)
         self._update_count()

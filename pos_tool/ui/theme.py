@@ -62,6 +62,8 @@ def style_table(view: QAbstractItemView, row_height: int = 32) -> None:
     header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
     header.setHighlightSections(False)
     header.setMinimumSectionSize(40)
+    # column widths from the first rows only; measuring every row of a large sheet takes seconds
+    header.setResizeContentsPrecision(60)
 
 
 def apply_theme(app: QApplication, name: str = "light") -> None:

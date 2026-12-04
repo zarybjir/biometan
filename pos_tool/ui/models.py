@@ -52,6 +52,7 @@ class SheetModel(QAbstractTableModel):
         self.checkable = checkable
         self.checked: set[int] = set()  # id() of checked rows
         self.columns = columns or self._visible(sheet)
+        self.kinds = [sheet.type_of(c) for c in self.columns] if sheet else []
 
     @staticmethod
     def _visible(sheet: Sheet | None) -> list[str]:
@@ -63,6 +64,7 @@ class SheetModel(QAbstractTableModel):
         self.beginResetModel()
         self.sheet = sheet
         self.columns = self._visible(sheet)
+        self.kinds = [sheet.type_of(c) for c in self.columns] if sheet else []
         live = {id(r) for r in (sheet.rows if sheet else [])}
         self.checked &= live
         self.endResetModel()
@@ -101,18 +103,21 @@ class SheetModel(QAbstractTableModel):
             return ""
         return self.column_name(section)
 
+    _ROLES = (Qt.DisplayRole, Qt.CheckStateRole, Qt.TextAlignmentRole, Qt.ToolTipRole, SORT_ROLE)
+
     def data(self, index, role=Qt.DisplayRole):
-        if not index.isValid():
+        if role not in self._ROLES:          # fonts, colours, icons ...: views ask for many roles
             return None
+        column = index.column() - self.offset
         row = self.sheet.rows[index.row()]
-        if self.checkable and index.column() == 0:
+        if column < 0:
             if role == Qt.CheckStateRole:
                 return Qt.Checked if id(row) in self.checked else Qt.Unchecked
             if role == SORT_ROLE:
                 return 1 if id(row) in self.checked else 0
             return None
-        name = self.column_name(index.column())
-        kind = self.sheet.type_of(name)
+        name = self.columns[column]
+        kind = self.kinds[column]
         value = row.get(name)
         if role == Qt.DisplayRole:
             return display(kind, value)

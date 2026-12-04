@@ -115,10 +115,25 @@ def fmt_number(value, decimals: int = 3) -> str:
     return text
 
 
+_SPACES = re.compile(r"\s+")
+_KEYS: dict = {}
+
+
 def norm_key(value) -> str:
-    """Normalised comparison key for names, contract numbers etc."""
+    """Normalised comparison key for names, contract numbers etc. (cached: called per row often)."""
+    try:
+        return _KEYS[(type(value), value)]
+    except (KeyError, TypeError):
+        pass
     text = to_text(value) or ""
-    return re.sub(r"\s+", " ", text).strip().casefold()
+    key = _SPACES.sub(" ", text).strip().casefold()
+    try:
+        if len(_KEYS) > 200_000:
+            _KEYS.clear()
+        _KEYS[(type(value), value)] = key
+    except TypeError:
+        pass
+    return key
 
 
 def split_refs(value) -> list[str]:
