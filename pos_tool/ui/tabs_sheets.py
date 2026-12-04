@@ -46,7 +46,7 @@ class CertificatesTab(SheetTab):
         self.check_btn = button("Check counterparties", tooltip="Compare checked lines with the counterparty list")
         self.folder_btn = button("Open output folder")
         self.tranche_btn = button("Create tranche", tooltip="Create a tranche from the checked PoS lines "
-                                                             "(one tranche per contract)")
+                                                             "(one per contract and delivery month, oldest month first)")
         self.toolbar.insertWidget(3, self.tranche_btn)
         self.toolbar.insertWidget(4, self.generate_btn)
         self.toolbar.insertWidget(5, self.check_btn)
@@ -116,8 +116,6 @@ class CertificatesTab(SheetTab):
         for g in groups:
             volume = sum(transfer.line_hhv(r, self.state.settings.default("hhv_lhv_coefficient")) for r in g.lines)
             month = fmt_month(g.month) or "no month"
-            if len(g.months) > 1:
-                month += f" (lines from {', '.join(fmt_month(m) for m in g.months)})"
             amount = f"{volume:,.3f}".replace(",", " ")
             lines.append(f"Contract {g.contract or '-'}: {len(g.lines)} lines, {amount} MWh, "
                          f"delivery month {month}")

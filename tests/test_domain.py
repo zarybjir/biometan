@@ -240,12 +240,16 @@ def test_tranche_from_pos(db_path, settings):
     assert [t[T.NUMBER] for t in register.tranches_of(db, "B-001", preliminary=True)] == [2]
 
 
-def test_tranche_from_pos_groups_by_contract(db_path, settings):
+def test_tranche_from_pos_by_contract_and_month(db_path, settings):
     db = Database(db_path).load()
     lines = db.pos.rows
-    lines[1][P.DELIVERY_MONTH] = datetime(2026, 12, 1)   # different months, same contract
+    for line in lines:
+        line[P.TRANCHE] = None
+    db.tranches.rows = [t for t in db.tranches.rows if t[T.CONTRACT] != "B-001"]
+    lines[0][P.DELIVERY_MONTH] = datetime(2026, 12, 1)   # selected newer month first
+    lines[1][P.DELIVERY_MONTH] = datetime(2026, 11, 1)
     groups = transfer.group_lines_for_tranches(db, lines)
-    assert len(groups) == 1 and groups[0].month == datetime(2026, 12, 1)
-    assert groups[0].months == [datetime(2026, 11, 1), datetime(2026, 12, 1)]
+    assert [g.month for g in groups] == [datetime(2026, 11, 1), datetime(2026, 12, 1)]
     result = transfer.create_tranches_from_pos(db, settings, lines)
-    assert len(result) == 1 and result[0].tranche[T.QUANTITY] == 1000.0
+    assert [(g.tranche[T.NUMBER], g.tranche[T.QUANTITY]) for g in result] == [(1, 200.0), (2, 800.0)]
+    assert lines[1][P.TRANCHE] == 1 and lines[0][P.TRANCHE] == 2

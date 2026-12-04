@@ -286,7 +286,6 @@ class TrancheFromPos:
     lines: list[dict]
     tranche: dict | None = None
     action: str = ""
-    months: list = field(default_factory=list)
 
 
 def _line_month(line: dict) -> datetime | None:
@@ -295,24 +294,22 @@ def _line_month(line: dict) -> datetime | None:
 
 
 def group_lines_for_tranches(db: Database, lines: list[dict]) -> list[TrancheFromPos]:
-    """One group per contract. Month = latest Delivery_Month of the lines
-    (Date_of_issuance when Delivery_Month is empty)."""
-    groups: "OrderedDict[str, TrancheFromPos]" = OrderedDict()
+    """One group per contract and delivery month, oldest month first.
+
+    Month = Delivery_Month of the line (month of Date_of_issuance when it is empty)."""
+    groups: "dict[tuple, TrancheFromPos]" = {}
     for line in lines:
-        key = norm_key(line.get(P.CONTRACT))
+        month = _line_month(line)
+        key = (norm_key(line.get(P.CONTRACT)), month)
         if key not in groups:
-            groups[key] = TrancheFromPos(to_text(line.get(P.CONTRACT)) or "", None, [])
+            groups[key] = TrancheFromPos(to_text(line.get(P.CONTRACT)) or "", month, [])
         groups[key].lines.append(line)
-    for group in groups.values():
-        months = [m for m in (_line_month(r) for r in group.lines) if m]
-        group.month = max(months) if months else None
-        group.months = sorted(set(months))
-    return list(groups.values())
+    return sorted(groups.values(), key=lambda g: (g.month or datetime.max, norm_key(g.contract)))
 
 
 def create_tranches_from_pos(db: Database, settings: Settings, lines: list[dict],
                              decide: register.ReplaceDecision | None = None) -> list[TrancheFromPos]:
-    """One real tranche per contract of the given PoS lines.
+    """One real tranche per contract and delivery month of the given PoS lines, oldest month first.
 
     Quantity = sum of HHV, CI = HHV weighted average, delivery date = latest date of issuance.
     The lines get the new tranche number. Preliminary tranches are consumed as in the export."""
