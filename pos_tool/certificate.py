@@ -372,6 +372,37 @@ def generate(lines: list[dict], settings: Settings, output_dir: str | Path | Non
     return path, warnings
 
 
+_EXCEL = None
+
+
+def _excel_app():  # pragma: no cover - Windows + Excel only
+    """One hidden Excel for all PDF exports of the session (starting Excel takes seconds)."""
+    global _EXCEL
+    import xlwings as xw
+    if _EXCEL is not None:
+        try:
+            _EXCEL.books.count  # still alive?
+            return _EXCEL
+        except Exception:
+            _EXCEL = None
+    _EXCEL = xw.App(visible=False, add_book=False)
+    _EXCEL.display_alerts = False
+    _EXCEL.screen_updating = False
+    import atexit
+    atexit.register(close_excel)
+    return _EXCEL
+
+
+def close_excel() -> None:  # pragma: no cover - Windows + Excel only
+    global _EXCEL
+    if _EXCEL is not None:
+        try:
+            _EXCEL.quit()
+        except Exception:
+            pass
+        _EXCEL = None
+
+
 def export_pdf(xlsx: Path, mode: str) -> Path:
     pdf = xlsx.with_suffix(".pdf")
     if mode == "libreoffice":
@@ -382,13 +413,15 @@ def export_pdf(xlsx: Path, mode: str) -> Path:
                        check=True, capture_output=True, timeout=180)
         return pdf
     if mode == "excel":  # pragma: no cover - Windows + Excel only
-        import xlwings as xw
-        app = xw.App(visible=False, add_book=False)
+        app = _excel_app()
+        book = app.books.open(str(xlsx), update_links=False, read_only=True)
         try:
-            book = app.books.open(str(xlsx))
-            book.sheets[SHEET_NAME].to_pdf(str(pdf))
-            book.close()
+            # ExportAsFixedFormat on the form sheet only; xlwings' to_pdf hides the other sheets,
+            # which Excel refuses ("Unable to set the Visible property of the Worksheet class")
+            book.api.Worksheets(SHEET_NAME).ExportAsFixedFormat(0, str(pdf))
         finally:
-            app.quit()
+            book.close()
+        if not pdf.exists():
+            raise RuntimeError("Excel did not create the PDF file.")
         return pdf
     raise ValueError(f"Unknown PDF export mode: {mode}")

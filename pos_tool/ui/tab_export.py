@@ -340,6 +340,8 @@ class ExportTab(QWidget):
             f"Transfer {fmt_number(volume)} MWh ({len(selected)} lines) to contract {target}?")
         if answer != QMessageBox.Yes:
             return
+        import time
+        started = time.perf_counter()
         settings_before = repr(self.state.settings.data)
         try:
             result = transfer.transfer(
@@ -361,8 +363,10 @@ class ExportTab(QWidget):
         if repr(self.state.settings.data) != settings_before:   # values marked "Remember"
             self.state.settings.save()
             self.state.settings_changed.emit()
+        prepared = time.perf_counter()
         if not self.state.save(self):
             return
+        saved = time.perf_counter()
         lines = [f"PoS issued: {', '.join(result.pos_numbers)}",
                  f"Tranche {to_int(result.tranche.get(T.NUMBER))} of contract {target} ({result.tranche_action})."]
         notes = list(result.warnings)
@@ -374,6 +378,13 @@ class ExportTab(QWidget):
                     notes += [f"{number}: {w}" for w in warnings]
                 except Exception as exc:
                     notes.append(f"{number}: certificate not created: {exc}")
+        done = time.perf_counter()
+        db = self.state.db
+        method = f", {db.save_method}" if db is not None and db.save_method else ""
+        lines += ["", f"Time: preparation {prepared - started:.1f} s (includes your answers), "
+                      f"saving {saved - prepared:.1f} s{method}, certificates {done - saved:.1f} s"]
+        if db is not None and db.save_note:
+            notes.append(f"Saving: {db.save_note}")
         if notes:
             lines += ["", "Notes:"] + notes
         QMessageBox.information(self, "Transfer finished", "\n".join(lines))

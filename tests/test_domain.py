@@ -115,12 +115,19 @@ def test_transfer_creates_pos_and_tranche(db_path, settings, parties):
 
 
 def test_conflict_detection(db_path):
-    db = Database(db_path).load()
-    other = Database(db_path).load()
-    other.save()
     import os, time
-    os.utime(db_path, (time.time() + 5, time.time() + 5))
-    with pytest.raises(ConflictError):
+    db = Database(db_path).load()
+    db.pos.rows[0][P.FEEDSTOCK] = "Mine"
+    os.utime(db_path, (time.time() + 5, time.time() + 5))   # file touched, data the same (OneDrive, AutoSave)
+    db.save()
+    db.pos.rows[0][P.FEEDSTOCK] = "Mine again"
+    db.save()                                               # two saves in a row
+    other = Database(db_path).load()
+    other.pos.rows[1][P.FEEDSTOCK] = "Theirs"
+    time.sleep(0.01)
+    other.save()
+    db.pos.rows[0][P.FEEDSTOCK] = "Third"
+    with pytest.raises(ConflictError, match="PoS"):
         db.save()
 
 

@@ -102,6 +102,15 @@ def _comparable(value):
     return value
 
 
+def _data_columns(sheet: "Sheet") -> list[str]:
+    skip = set(sheet.definition.formulas) | set(sheet.definition.read_only)
+    return [h for h in sheet.headers if h not in skip and not h.startswith("_col")]
+
+
+def _content(rows: list[dict], columns: list[str]) -> list[tuple]:
+    return [tuple(_comparable(row.get(h)) for h in columns) for row in rows]
+
+
 def column_letter(index: int) -> str:
     """1-based column index -> Excel letter."""
     letters = ""
@@ -345,6 +354,27 @@ class Database:
         order = ["excel", "sql"] if self.excel_has_it_open() else ["sql", "excel"]
         return order if xlsb else order + ["openpyxl"]
 
+    def changed_by_others(self) -> list[str]:
+        """Sheets whose content on disk differs from what was loaded / last saved.
+
+        The file time alone is not enough: OneDrive sync, Excel AutoSave or the save itself
+        touch the file without changing the data. Formula and read-only columns are ignored."""
+        matrices = self._read_calamine(list(self.sheets))
+        if matrices is None:
+            matrices = self._read_xlsb() if self.path.suffix.lower() == ".xlsb" else self._read_openpyxl()
+        others = []
+        for name, sheet in self.sheets.items():
+            disk = _rows_from_matrix(sheet.definition, matrices[name])
+            columns = _data_columns(sheet)
+            loaded = [dict(zip(sheet.headers, values)) for values in self.snapshot.get(name, [])]
+            if _content(loaded, columns) != _content(disk.rows, columns):
+                others.append(name)
+            else:
+                sheet.row_numbers, sheet.data_end = disk.row_numbers, disk.data_end
+        if not others:
+            self.loaded_mtime = self.path.stat().st_mtime
+        return others
+
     def changed_sheets(self) -> list[str]:
         return [name for name, sheet in self.sheets.items()
                 if self.snapshot.get(name) != _fingerprint(sheet)]
@@ -352,9 +382,11 @@ class Database:
     def save(self, backup_dir: str | None = None, keep_backups: int = 20, force: bool = False,
              method: str = "auto") -> None:
         if not force and self.changed_on_disk():
-            raise ConflictError(
-                "The database file was changed by someone else after it was loaded. "
-                "Reload the data and repeat the change.")
+            others = self.changed_by_others()
+            if others:
+                raise ConflictError(
+                    f"The database file was changed by someone else after it was loaded "
+                    f"(sheet {', '.join(others)}). Reload the data and repeat the change.")
         started = time.perf_counter()
         for sheet in self.sheets.values():
             _recompute(sheet)
@@ -453,10 +485,8 @@ class Database:
         for name in names:
             sheet = self.sheets[name]
             written = _rows_from_matrix(sheet.definition, matrices[name])
-            skip = set(sheet.definition.formulas) | set(sheet.definition.read_only)
-            columns = [h for h in sheet.headers if h not in skip and not h.startswith("_col")]
-            mine = [tuple(_comparable(row.get(h)) for h in columns) for row in sheet.rows]
-            theirs = [tuple(_comparable(row.get(h)) for h in columns) for row in written.rows]
+            columns = _data_columns(sheet)
+            mine, theirs = _content(sheet.rows, columns), _content(written.rows, columns)
             if mine != theirs:
                 bad = next((i for i, (a, b) in enumerate(zip(mine, theirs)) if a != b), min(len(mine), len(theirs)))
                 raise StoreError(f"Sheet '{name}' does not contain the expected data after saving "
