@@ -44,6 +44,8 @@ def _font() -> QFont:
 
 def style_table(view: QAbstractItemView, row_height: int = 32) -> None:
     """Flat table: no grid, taller rows, whole-row selection."""
+    # Windows gives item views their own (smaller) font; use the application font everywhere
+    view.setFont(QApplication.font())
     view.setAlternatingRowColors(False)
     view.setSelectionBehavior(QAbstractItemView.SelectRows)
     view.setMouseTracking(True)
@@ -56,6 +58,8 @@ def style_table(view: QAbstractItemView, row_height: int = 32) -> None:
     elif isinstance(view, QTreeView):
         view.setUniformRowHeights(True)
         view.setIndentation(0)
+        # same row height as the tables (trees have no vertical header to set it)
+        view.setStyleSheet(f"QTreeView::item {{ min-height: {row_height - 1}px; }}")
         header = view.header()
     else:
         return
