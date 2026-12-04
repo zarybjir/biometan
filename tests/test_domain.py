@@ -382,3 +382,22 @@ def test_sql_failure_restores_file_and_falls_back(db_path, monkeypatch):
     assert db.save_method == "openpyxl" and "Data type mismatch" in db.save_note
     again = Database(db_path).load()
     assert again.pos.rows[0][P.NUMBER] == original_number and again.pos.rows[1][P.FOLLOWING] == "X"
+
+
+def test_sql_delete_moves_rows_up(db_path, monkeypatch):
+    from pos_tool import sqlwriter
+    monkeypatch.setattr(sqlwriter, "execute", lambda path, sql: _fake_ace(path, sql))
+    wb = openpyxl.load_workbook(db_path)
+    ws = wb["Tranches"]
+    assert ws.max_row >= 3
+    wb.close()
+    db = Database(db_path).load()
+    before = [r[T.NUMBER] for r in db.tranches.rows]
+    del db.tranches.rows[0]
+    db.save(method="sql")
+    again = Database(db_path).load()
+    assert [r[T.NUMBER] for r in again.tranches.rows] == before[1:]
+    ws = openpyxl.load_workbook(db_path)["Tranches"]
+    last = len(before) + 1          # header in row 1
+    assert all(ws.cell(row=last, column=c).value is None for c in range(1, ws.max_column + 1))
+    assert again.tranches.row_numbers == list(range(2, last))

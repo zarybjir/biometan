@@ -189,7 +189,7 @@ def _rows_from_matrix(definition: SheetDef, matrix: list[list]) -> Sheet:
     for offset, raw in enumerate(matrix[header_index + 1:]):
         values = list(raw) + [None] * (len(headers) - len(raw))
         if all(is_blank(values[i]) for i in range(len(headers))
-               if headers[i] not in definition.read_only):
+               if headers[i] not in definition.read_only and headers[i] not in definition.formulas):
             continue
         data_end = header_index + 2 + offset
         row = {h: coerce(definition.type_of(h), values[i]) for i, h in enumerate(headers)}

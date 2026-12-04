@@ -9,9 +9,12 @@ every statement targets one exact row range, e.g. ``UPDATE [PoS$A15:BA15] SET F7
 - changed existing row  -> UPDATE of the changed cells only
 - removed row           -> UPDATE setting the row's writable cells to NULL
 - new row               -> INSERT (appended below the data by the provider)
+- deleted row           -> the following rows move up (UPDATE) and the last row is emptied,
+                           so no gap is left inside the data
 
 Limits of the provider: formulas cannot be written (a new row gets the computed value), rows
-cannot be deleted (they are emptied; the tool skips empty rows when loading).
+cannot be deleted by the provider (DELETE is not supported by the Excel driver), the empty row
+at the end keeps only its formatting.
 """
 from __future__ import annotations
 
@@ -75,8 +78,9 @@ def statements(change: SheetChange) -> list[str]:
             excel_row = change.row_numbers[i]
             before = old[i]
             after = new[i] if i < len(new) else (None,) * change.width
+            removed = i >= len(new)     # a removed row is emptied, its formula cells too
             sets = [f"F{c + 1}={literal(after[c])}" for c in change.writable
-                    if c not in change.formulas and before[c] != after[c]]
+                    if (removed or c not in change.formulas) and (removed or before[c] != after[c])]
             if sets:
                 out.append(f"UPDATE [{table}${'A'}{excel_row}:{last}{excel_row}] SET {', '.join(sets)}")
         else:

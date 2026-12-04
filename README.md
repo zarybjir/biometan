@@ -64,7 +64,8 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
   (`UPDATE [PoS$A15:BA15] SET F7='…'`), nové řádky `INSERT`em. Excel se nespouští. Po zápisu se
   listy načtou zpět a porovnají; při chybě se soubor vrátí ze zálohy a použije se zápis přes Excel.
   Je-li databáze otevřená v Excelu, zapisuje se rovnou přes Excel. Omezení: nový řádek tranše dostane
-  ve sloupci `Value [EUR]` hodnotu místo vzorce, smazaný řádek zůstane v listu prázdný.
+  ve sloupci `Value [EUR]` hodnotu místo vzorce. Příkaz `DELETE` ovladač pro Excel nepodporuje, proto
+  se při smazání následující řádky posunou nahoru a poslední řádek se vyprázdní (zůstane jen formát).
   Ovladač musí mít stejnou bitovou verzi jako Python (64bit). Když chybí, ve stavovém řádku je
   „fallback used“ a ukládá se přes Excel; doinstalovat jde „Microsoft Access Database Engine 2016
   Redistributable“ (x64).
