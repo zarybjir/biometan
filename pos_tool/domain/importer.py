@@ -5,6 +5,9 @@ The import has two parts:
 1. A *reader* turns one document (PDF, Excel, e-mail ...) into ``ImportedPoS`` objects. Readers are the
    only format-specific code; they do not touch the database. See ``Reader``, ``register_reader`` and
    ``TableReader`` (a working example for .csv/.xlsx files with the PoS sheet column names).
+   Existing parsing code (e.g. of an older tool) is connected with ``register_function``: it returns
+   one record per PoS line with its own field names, ``records_to_pos`` maps them to the PoS columns.
+   Such code can stay outside this repository, in the folder of the setting ``import_code_folder``.
 2. ``check`` and ``import_pos`` do the rest: duplicates, purchase contract, missing values, quantities,
    new PoS rows and optionally the tranches (``transfer.create_tranches_from_pos``, which also replaces
    preliminary tranches).
@@ -15,10 +18,11 @@ from __future__ import annotations
 
 import csv
 import importlib
+import sys
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Iterable, Protocol
+from typing import Callable, Iterable, Mapping, Protocol
 
 from ..config import Settings
 from ..schema import C, P, POS_DEF
@@ -81,9 +85,34 @@ def register_reader(reader: Reader) -> Reader:
     return reader
 
 
-def load_readers() -> None:
-    """Import the reader modules of the package ``pos_tool.readers`` (they register themselves)."""
+_LOADED: dict[Path, str] = {}            # external reader file -> module name (loaded once)
+
+
+def load_readers(folder: str | Path | None = None) -> list[str]:
+    """Import the reader modules of the package ``pos_tool.readers`` and, when given, every ``*.py``
+    file and package (folder with ``__init__.py``) of ``folder``: code kept outside the repository
+    (setting ``import_code_folder``). The modules register their readers themselves. A module is loaded
+    once per session. Returns errors of modules that could not be loaded (the others still work)."""
     importlib.import_module("pos_tool.readers")
+    if not folder or not Path(folder).is_dir():
+        return [f"Import code folder not found: {folder}"] if folder else []
+    folder = Path(folder).resolve()
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))           # the modules may import each other and their packages
+    errors = []
+    for path in sorted(folder.iterdir()):
+        if path.name.startswith(("_", ".")):
+            continue
+        init = path / "__init__.py"
+        if not (path.suffix == ".py" or init.is_file()) or path in _LOADED:
+            continue
+        name = path.stem if path.suffix == ".py" else path.name
+        try:
+            importlib.import_module(name)
+            _LOADED[path] = name
+        except Exception as exc:
+            errors.append(f"{path.name}: {type(exc).__name__}: {exc}")
+    return errors
 
 
 def reader_for(path: Path) -> Reader | None:
@@ -112,6 +141,81 @@ def read_files(paths: Iterable[str | Path]) -> tuple[list[ImportedPoS], list[str
     return found, errors
 
 
+# ------------------------------------------------------------------ existing parsing code
+def _column_names() -> dict[str, str]:
+    """Normalised column name or ``schema.P`` attribute name -> PoS sheet column."""
+    attributes = {k: v for k, v in vars(P).items() if k.isupper() and isinstance(v, str)}
+    return ({norm_key(k): v for k, v in attributes.items()} | {norm_key(c): c for c in POS_DEF.types}
+            | {norm_key(v): v for v in attributes.values()})
+
+
+def records_to_pos(records, columns: Mapping[str, str] | None = None,
+                   source: Path | None = None) -> list[ImportedPoS]:
+    """PoS from records with one PoS line each (dicts, or a pandas DataFrame).
+
+    ``columns`` maps field names of the records to PoS sheet columns (``{"pos_id": P.NUMBER,
+    "energy_mwh": P.HHV, ...}``); fields named like a PoS column (or a ``schema.P`` attribute, e.g.
+    ``HHV``) need no mapping, other fields are ignored. Records with the same number + batch make one
+    PoS, in their order; batch missing = 1. The field mapped to ``P.CONTRACT`` sets
+    ``ImportedPoS.contract``."""
+    if hasattr(records, "to_dict"):                # pandas DataFrame
+        records = records.to_dict("records")
+    names = _column_names()
+    mapping = {norm_key(k): v for k, v in (columns or {}).items()}
+    items: dict[str, ImportedPoS] = {}
+    for record in records:
+        values = {}
+        for field_name, value in record.items():
+            column = mapping.get(norm_key(field_name)) or names.get(norm_key(field_name))
+            if column and not is_blank(value) and value == value:      # value == value: not NaN
+                values[column] = value
+        number = to_text(values.get(P.NUMBER))
+        if not number:
+            continue
+        batch = to_int(values.get(P.BATCH)) or 1
+        item = items.setdefault(f"{norm_key(number)}#{batch}", ImportedPoS(number, batch, source=source))
+        item.contract = item.contract or to_text(values.get(P.CONTRACT))
+        item.lines.append({k: v for k, v in values.items() if k not in SET_BY_IMPORT or k == P.LINE})
+    return list(items.values())
+
+
+class FunctionReader:
+    """Reader around a parsing function: ``parse(path)`` returns records for ``records_to_pos`` (dicts or
+    a DataFrame, one per PoS line) or ready ``ImportedPoS``. ``accepts(path)`` decides which files it
+    reads (default: the suffixes)."""
+
+    def __init__(self, name: str, parse: Callable[[Path], object], suffixes: Iterable[str] = (),
+                 columns: Mapping[str, str] | None = None, accepts: Callable[[Path], bool] | None = None):
+        self.name = name
+        self.parse = parse
+        self.suffixes = {s.lower() if s.startswith(".") else f".{s.lower()}" for s in suffixes}
+        self.columns = dict(columns or {})
+        self.accepts = accepts
+
+    def can_read(self, path: Path) -> bool:
+        if self.accepts is not None:
+            return bool(self.accepts(path))
+        return path.suffix.lower() in self.suffixes
+
+    def read(self, path: Path) -> list[ImportedPoS]:
+        result = self.parse(path)
+        if result is None:
+            return []
+        if hasattr(result, "to_dict"):
+            return records_to_pos(result, self.columns, path)
+        result = list(result)
+        if all(isinstance(r, ImportedPoS) for r in result):
+            return result
+        return records_to_pos(result, self.columns, path)
+
+
+def register_function(name: str, parse: Callable[[Path], object], suffixes: Iterable[str] = (),
+                      columns: Mapping[str, str] | None = None,
+                      accepts: Callable[[Path], bool] | None = None) -> FunctionReader:
+    """Register an existing parsing function as a reader (see ``FunctionReader``)."""
+    return register_reader(FunctionReader(name, parse, suffixes, columns, accepts))
+
+
 # ------------------------------------------------------------------ example reader
 class TableReader:
     """Table with one row per PoS line and the column names of the PoS sheet (PoS_Number, Batch, Line,
@@ -128,22 +232,11 @@ class TableReader:
         rows = self._rows(path)
         if not rows:
             return []
-        known = {norm_key(c): c for c in POS_DEF.types} | {norm_key(v): v for k, v in vars(P).items()
-                                                           if k.isupper()}
-        header = [known.get(norm_key(h)) for h in rows[0]]
-        if P.NUMBER not in header:
+        header = [to_text(h) for h in rows[0]]
+        known = _column_names()
+        if P.NUMBER not in {known.get(norm_key(h)) for h in header}:
             raise ImportFailed(f"column {P.NUMBER} not found in the first row")
-        items: dict[str, ImportedPoS] = {}
-        for raw in rows[1:]:
-            values = {col: v for col, v in zip(header, raw) if col and not is_blank(v)}
-            number = to_text(values.get(P.NUMBER))
-            if not number:
-                continue
-            batch = to_int(values.get(P.BATCH)) or 1
-            item = items.setdefault(f"{norm_key(number)}#{batch}", ImportedPoS(number, batch, source=path))
-            item.contract = item.contract or to_text(values.get(P.CONTRACT))
-            item.lines.append({k: v for k, v in values.items() if k not in SET_BY_IMPORT or k == P.LINE})
-        return list(items.values())
+        return records_to_pos((dict(zip(header, raw)) for raw in rows[1:]), source=path)
 
     @staticmethod
     def _rows(path: Path) -> list[list]:

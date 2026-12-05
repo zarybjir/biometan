@@ -1087,3 +1087,60 @@ def test_import_table_example(db, settings):
     assert not any(c.ok for c in again) and "already in the database" in again[0].errors[0]
     with pytest.raises(importer.ImportFailed):
         importer.import_pos(db, settings, items, {i.key(): "B-001" for i in items})
+
+
+def test_import_code_folder(tmp_path, db, settings):
+    """Existing parsing code connected from a folder outside the repository (docs/examples/import_adapter.py)."""
+    import json
+    import shutil
+    import sys
+    from pos_tool.domain import importer
+    code = tmp_path / "code"
+    code.mkdir()
+    shutil.copy(EXAMPLE_IMPORT.with_name("import_adapter.py"), code / "import_adapter.py")
+    (code / "old_tool.py").write_text(
+        "import json\n"
+        "def read_pos(path):\n"
+        "    return json.loads(path.read_text(encoding='utf-8'))\n", encoding="utf-8")
+    (code / "broken.py").write_text("raise RuntimeError('template missing')\n", encoding="utf-8")
+    doc = tmp_path / "supplier.pdf"
+    doc.write_text(json.dumps([
+        {"pos_id": "OLD-1", "line": 1, "issue_date": "20.12.2026", "supplier": "Test Producer SIA",
+         "feedstock": "Manure", "energy_mwh": "120,5", "ghg": -50, "internal_note": "ignored"},
+        {"pos_id": "OLD-1", "line": 2, "issue_date": "20.12.2026", "supplier": "Test Producer SIA",
+         "feedstock": "Straw", "energy_mwh": 79.5, "ghg": -20},
+    ]), encoding="utf-8")
+    before = list(importer.READERS)
+    try:
+        errors = importer.load_readers(code)
+        assert len(errors) == 1 and errors[0].startswith("broken.py") and "template missing" in errors[0]
+        count = len(importer.READERS)
+        importer.load_readers(code)                  # loaded modules are not imported (registered) again
+        assert len(importer.READERS) == count
+        assert importer.READERS[0].name == "PoS documents (old tool templates)"
+        items, read_errors = importer.read_files([doc])
+        assert read_errors == [] and [i.label for i in items] == ["OLD-1"]
+        assert items[0].lines[0] == {P.LINE: 1, P.ISSUANCE: "20.12.2026", P.SUPPLIER: "Test Producer SIA",
+                                     P.FEEDSTOCK: "Manure", P.HHV: "120,5", P.CI: -50}
+        assert all(c.ok for c in importer.check(db, items))
+        result = importer.import_pos(db, settings, items, {items[0].key(): "B-001"})
+        assert [r[P.HHV] for r in result.rows] == [120.5, 79.5]
+        assert result.rows[0][P.DELIVERY_MONTH] == datetime(2026, 12, 1)
+    finally:
+        importer.READERS[:] = before
+        importer._LOADED.clear()
+        for name in ("import_adapter", "old_tool", "broken"):
+            sys.modules.pop(name, None)
+        if str(code.resolve()) in sys.path:
+            sys.path.remove(str(code.resolve()))
+
+
+def test_records_to_pos_dataframe():
+    import pandas as pd
+    from pos_tool.domain import importer
+    frame = pd.DataFrame([{"PoS": "X-1", "Batch": 2, "HHV": 10.0, "CI": float("nan")},
+                          {"PoS": "X-1", "Batch": 2, "HHV": 5.0, "CI": -3.0},
+                          {"PoS": "X-1", "Batch": None, "HHV": 1.0, "CI": 1.0}])
+    items = importer.records_to_pos(frame, {"PoS": P.NUMBER})
+    assert [i.label for i in items] == ["X-1 (batch 2)", "X-1"]
+    assert items[0].lines == [{P.HHV: 10.0}, {P.HHV: 5.0, P.CI: -3.0}]

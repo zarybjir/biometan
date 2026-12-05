@@ -22,6 +22,7 @@ DEFAULTS: dict = {
     "layout": None,                  # Settings > Save layout (window, panels, columns, filters)
     "certificate_archive": "",       # folder with the PoS documents and invoices: <year>/<month>/ or <month>/
     "contract_archive": "",          # folder with the contracts: <year>/
+    "import_code_folder": "",        # readers of incoming PoS kept outside the repository (docs/IMPORT.md)
     "backup_dir": "",
     "keep_backups": 20,
     "save_method": "auto",           # auto | xml | excel | sql | openpyxl

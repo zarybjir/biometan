@@ -80,6 +80,9 @@ class SettingsTab(QWidget):
         self.contract_archive = PathField("dir")
         self.contract_archive.setToolTip("Folder with the contracts. Searched in <year> subfolders by the "
                                          "contract number (ours or the counterparty's) in the file name.")
+        self.import_code = PathField("dir")
+        self.import_code.setToolTip("Folder with the code reading incoming PoS documents (Python modules "
+                                    "that register readers). Loaded by the Import tab; see docs/IMPORT.md.")
         self.backup = PathField("dir")
         self.keep = QSpinBox()
         self.keep.setRange(0, 1000)
@@ -121,6 +124,7 @@ class SettingsTab(QWidget):
         ff.addRow("Output folder for certificates:", self.output)
         ff.addRow("Certificate documents (archive):", self.archive)
         ff.addRow("Contracts (archive):", self.contract_archive)
+        ff.addRow("Import readers (code folder):", self.import_code)
 
         parties = QGroupBox("Counterparty list")
         p = QFormLayout(parties)
@@ -349,6 +353,7 @@ class SettingsTab(QWidget):
         self.output.setText(s["output_dir"])
         self.archive.setText(s.get("certificate_archive", ""))
         self.contract_archive.setText(s.get("contract_archive", ""))
+        self.import_code.setText(s.get("import_code_folder", ""))
         self.backup.setText(s["backup_dir"])
         self.keep.setValue(int(s.get("keep_backups", 20)))
         self.save_method.setCurrentText(s.get("save_method", "auto"))
@@ -463,6 +468,7 @@ class SettingsTab(QWidget):
         s["output_dir"] = self.output.text()
         s["certificate_archive"] = clean_path(self.archive.text())
         s["contract_archive"] = clean_path(self.contract_archive.text())
+        s["import_code_folder"] = clean_path(self.import_code.text())
         s["backup_dir"] = self.backup.text()
         s["keep_backups"] = self.keep.value()
         s["counterparty_list"] = {

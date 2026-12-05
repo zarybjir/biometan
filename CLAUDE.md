@@ -38,8 +38,9 @@ Zadání a popis karet: `README.md`.
   měsíce (In/Out/All, objem nebo hodnota, řádky Total / Total in + Total out).
 - `pos_tool/domain/counterparties.py` – counterparty list (adresy, čísla certifikátů) a kontroly.
 - `pos_tool/domain/importer.py` – import příchozích PoS: `ImportedPoS`, rozhraní `Reader`, `register_reader`,
-  `TableReader` (vzor), `check`, `import_pos`. Čtečky dokumentů v `pos_tool/readers/` (načte
-  `importer.load_readers`). Návod pro vývojáře: `docs/IMPORT.md`.
+  `TableReader` (vzor), `register_function` + `records_to_pos` (napojení stávajícího kódu, záznamy
+  = řádky PoS s vlastními názvy polí), `check`, `import_pos`. Čtečky: `pos_tool/readers/` a složka
+  ze Settings `import_code_folder` mimo repozitář (načte `importer.load_readers`). Návod: `docs/IMPORT.md`.
 - `pos_tool/certificate.py` – vyplnění šablony PoS přímo v XML (zip).
 - `pos_tool/ui/` – okno a karty, jedna karta = jeden modul (`tab_certificates.py`, `tab_tranches.py`,
   `tab_contracts.py`, `tab_export.py`, `tab_settings.py`, `tabs_analytics.py`). `widgets.SheetTab` je
@@ -184,7 +185,8 @@ Zadání a popis karet: `README.md`.
 
 ## Otevřené body
 
-- Import: hotový rámec a karta, chybí čtečky skutečných dokumentů dodavatelů (`docs/IMPORT.md`).
+- Import: hotový rámec a karta; šablony dodavatelů čte stávající kód kolegy, který se napojí ze složky
+  `import_code_folder` (`docs/IMPORT.md`). Napojení zatím není hotové.
 - Formát counterparty listu není známý; mapování sloupců je v Settings.
 - Zápis do `.xlsb` přes xlwings ani SQL přes ACE OLEDB nejsou otestované na reálném Windows/Office.
 - XML zápis je otestovaný na souborech z openpyxl a na upraveném XML ve stylu Excelu, ne na

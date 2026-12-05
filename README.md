@@ -28,7 +28,7 @@ celé: s chybným vzorem čísla PoS se neuloží nic.
 
 | Karta | Funkce |
 |---|---|
-| Import | Načtení příchozích PoS z dokumentů (tlačítko nebo přetažení souborů), náhled s kontrolou duplicit, volba nákupní smlouvy, zápis do listu PoS a vytvoření tranší (nahradí první preliminary). Zatím umí jen tabulku se sloupci listu PoS (.csv/.xlsx, vzor `docs/examples/import_table.csv`); čtečky dokumentů dodavatelů se doplní podle `docs/IMPORT.md`. |
+| Import | Načtení příchozích PoS z dokumentů (tlačítko nebo přetažení souborů), náhled s kontrolou duplicit, volba nákupní smlouvy, zápis do listu PoS a vytvoření tranší (nahradí první preliminary). Dokumenty dodavatelů čte stávající kód napojený ze složky Settings → Certificate files → Import readers (návod `docs/IMPORT.md`, vzor `docs/examples/import_adapter.py`). Vestavěná je jen tabulka se sloupci listu PoS (.csv/.xlsx, vzor `docs/examples/import_table.csv`). |
 | Export | Výběr měsíce → příchozí tranše (nákupní smlouvy). Výběr certifikátů a objemu HHV (i částečně), cílová smlouva (výchozí `Following_Contract`), převod: nové PoS řádky, nová tranše pod prodejní smlouvou, vyplněný certifikát ze šablony. |
 | Certificates | List `PoS` 1:1 se zaškrtávacími poli, filtr, řazení, editace v panelu vpravo (Save / Refresh / Delete), vytvoření tranše z označených řádků (**Create tranche**), generování certifikátu, kontrola proti counterparty listu. |
 | Tranches | List `Tranches` 1:1, editace, přidání, filtr, přepočet ceny ze smlouvy, otevření faktury. |

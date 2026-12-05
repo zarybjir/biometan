@@ -26,7 +26,6 @@ class ImportTab(QWidget):
     def __init__(self, state, parent=None):
         super().__init__(parent)
         self.state = state
-        importer.load_readers()
         self.items: list[importer.ImportedPoS] = []
         self.checks: list[importer.ImportCheck] = []
         self.setAcceptDrops(True)
@@ -45,11 +44,11 @@ class ImportTab(QWidget):
         bar.addWidget(self.tranches_box)
         bar.addWidget(self.import_btn)
         layout.addLayout(bar)
-        readers = ", ".join(r.name for r in importer.READERS) or "none"
-        note = QLabel(f"Readers: {readers}. A PoS already in the database (PoS_Number + Batch) is not imported again.")
-        note.setObjectName("muted")
-        note.setWordWrap(True)
-        layout.addWidget(note)
+        self.note = QLabel()
+        self.note.setObjectName("muted")
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
+        self.load_errors = self.load_readers()
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
         self.table.verticalHeader().setVisible(False)
@@ -59,7 +58,7 @@ class ImportTab(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         self.table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self.table, 1)
-        self.messages = QLabel("")
+        self.messages = QLabel("\n".join(self.load_errors))
         self.messages.setObjectName("muted")
         self.messages.setWordWrap(True)
         layout.addWidget(self.messages)
@@ -70,6 +69,15 @@ class ImportTab(QWidget):
         self.refresh()
 
     # ----------------------------------------------------------------- files
+    def load_readers(self) -> list[str]:
+        """Readers of the application and of the folder in Settings (a new folder is loaded on the next
+        reading, already loaded modules stay)."""
+        errors = importer.load_readers(self.state.settings.get("import_code_folder") or None)
+        readers = ", ".join(r.name for r in importer.READERS) or "none"
+        self.note.setText(f"Readers: {readers}. A PoS already in the database (PoS_Number + Batch) "
+                          "is not imported again.")
+        return errors
+
     def choose_files(self) -> None:
         paths, _ = QFileDialog.getOpenFileNames(self, "Incoming PoS documents")
         if paths:
@@ -85,7 +93,9 @@ class ImportTab(QWidget):
             self.add_files(paths)
 
     def add_files(self, paths) -> None:
-        found, errors = importer.read_files(paths)
+        errors = self.load_readers()
+        found, read_errors = importer.read_files(paths)
+        errors += read_errors
         self.items += found
         self.messages.setText("\n".join(errors))
         self.refresh()
