@@ -119,6 +119,7 @@ class ExportTab(QWidget):
             form.addRow(key + ":", label)
         self.target = QComboBox()
         self.target.setMinimumWidth(160)
+        self.target.setToolTip("Sales contracts valid in the selected month (Start_Date .. End_Date)")
         self.target_info = QLabel("")
         self.target_info.setObjectName("muted")
         self.target_info.setWordWrap(True)
@@ -265,6 +266,14 @@ class ExportTab(QWidget):
             for i in range(self.target.count()):
                 if norm_key(self.target.itemData(i)) == norm_key(contract_number):
                     index = i
+        if index < 0:
+            # the tranche's contract is outside its validity in this month: offer it anyway
+            contract = register.find_contract(db, contract_number) if db else None
+            if contract is not None:
+                self.target.addItem(f"{to_text(contract.get(C.NUMBER))} - "
+                                    f"{to_text(contract.get(C.COUNTERPARTY)) or ''} (not valid in this month)",
+                                    to_text(contract.get(C.NUMBER)))
+                index = self.target.count() - 1
         if index >= 0:
             self.target.setCurrentIndex(index)
         self.fill_target_tranches(keep=to_int(tranche_number))
@@ -273,9 +282,10 @@ class ExportTab(QWidget):
         current = self.target.currentData()
         self.target.blockSignals(True)
         self.target.clear()
+        month = qdate_to_datetime(self.month.date())
         if self.state.db is not None:
             for row in sorted(self.state.db.contracts.rows, key=lambda r: norm_key(r.get(C.NUMBER))):
-                if register.direction(row) == "out":
+                if register.direction(row) == "out" and register.contract_valid(row, month):
                     label = f"{to_text(row.get(C.NUMBER))} - {to_text(row.get(C.COUNTERPARTY)) or ''}"
                     self.target.addItem(label, to_text(row.get(C.NUMBER)))
         index = self.target.findData(current)

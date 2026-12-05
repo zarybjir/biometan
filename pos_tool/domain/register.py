@@ -168,6 +168,26 @@ def rename_contract_pos(db: Database, old, new) -> int:
     return changed
 
 
+def contract_valid(contract: dict, month: datetime) -> bool:
+    """Is the contract valid in the delivery month (Start_Date .. End_Date overlaps the month)?
+    A missing date does not limit the validity."""
+    from ..util import add_months, to_datetime
+    start, end = to_datetime(contract.get(C.START)), to_datetime(contract.get(C.END))
+    first = datetime(month.year, month.month, 1)
+    after = add_months(first, 1)
+    if start is not None and start >= after:
+        return False
+    if end is not None:
+        # gas day: an end at 06:00 (or midnight) on the 1st belongs to the previous day
+        from datetime import time, timedelta
+        last_day = (end - timedelta(hours=6, seconds=1)).date() if end.time() <= time(6) else end.date()
+        if end.time() == time(0) and end.day != 1:
+            last_day = end.date()            # plain date: inclusive
+        if last_day < first.date():
+            return False
+    return True
+
+
 def position_text(contract: dict | None) -> str | None:
     side = direction(contract)
     return BUY if side == "in" else SELL if side == "out" else None

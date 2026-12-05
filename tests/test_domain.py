@@ -642,3 +642,13 @@ def test_change_line_quantities(db_path, settings, parties):
     done = transfer.set_line_quantities(db, settings, sale, [transfer.QuantityChange(out[0], 0),
                                                              transfer.QuantityChange(out[1], 0)])
     assert done.pos_numbers == ["CZ20261201"] and done.empty and sale[T.QUANTITY] == pytest.approx(0)
+
+
+def test_contract_valid():
+    from pos_tool.schema import C
+    c = {C.START: datetime(2026, 1, 1, 6), C.END: datetime(2027, 1, 1, 6)}
+    assert register.contract_valid(c, datetime(2026, 1, 1)) and register.contract_valid(c, datetime(2026, 12, 1))
+    assert not register.contract_valid(c, datetime(2027, 1, 1)) and not register.contract_valid(c, datetime(2025, 12, 1))
+    assert register.contract_valid({C.END: datetime(2026, 3, 31)}, datetime(2026, 3, 1))
+    assert not register.contract_valid({C.END: datetime(2026, 4, 1)}, datetime(2026, 4, 1))
+    assert register.contract_valid({}, datetime(2030, 1, 1))

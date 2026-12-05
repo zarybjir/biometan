@@ -79,6 +79,7 @@ Zadání a popis karet: `README.md`.
 - Chybějící údaje se nehlásí chybou, ale dotazem (`domain/missing.py`, dialog `ui/dialogs.py`):
   doménové funkce dostanou `ask` a dotazy pokládají před jakoukoli změnou dat; zrušení = `Cancelled`.
   Zapamatované adresy protistran jsou v Settings `counterparty_info`.
+- Platnost smlouvy v měsíci: `register.contract_valid` (Export nabízí jen platné prodejní smlouvy).
 - Směr smlouvy podle `Entity_Position`: `Buy` = příchozí, `Sell` = odchozí.
 - Cena: `Price_Base + (CI_Base − CI) × Price_Step`, zaokrouhleno na 2 desetinná místa.
 - Hodnoty, které na PoS chybí, se doplňují z `Settings.defaults`, ne natvrdo v kódu.

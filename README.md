@@ -57,6 +57,10 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
   nákupní tranše certifikáty přišly) a `Destination` (na jaké prodejní tranše odešly). Odkaz má tvar
   `<číslo smlouvy>#<číslo tranše>`, více hodnot odděluje `;`. Vyplňuje je export; při přejmenování
   smlouvy se odkazy upraví.
+- **Cílová smlouva v Exportu**: nabízejí se jen prodejní smlouvy platné ve zvoleném měsíci
+  (`Start_Date` … `End_Date`; konec v 06:00 nebo o půlnoci 1. dne v měsíci patří k předchozímu
+  měsíci; chybějící datum platnost neomezuje). Při „Add certificates“ z tranše se její smlouva
+  nabídne i mimo platnost s poznámkou „not valid in this month“.
 - **Přidání certifikátů do existující tranše**: Export → „Into tranche“ (New tranche / Tranche N).
   Objem se přičte, CI se přepočte váženým průměrem a cena podle smlouvy. Z karty Tranches: detail
   tranše → „PoS list“ (rozbalí seznam certifikátů na polovinu výšky detailu) → „Add certificates“
