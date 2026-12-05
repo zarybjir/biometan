@@ -35,11 +35,12 @@ celé: s chybným vzorem čísla PoS se neuloží nic.
 | Contracts | List `Contracts` 1:1, editace, přidání; vpravo plán dodávek (měsíc, objem, CI) → předběžné tranše. |
 | Overview | Objemy in/out, fakturace, počty PoS, tranší a smluv za rok nebo vlastní období; volitelně s předběžnými tranšemi. |
 | Prediction | Dodávky a peníze in/out po měsících z tranší, celkem nebo po smlouvách. |
-| Settings | Cesty, counterparty list, číslování PoS, výchozí hodnoty pro chybějící údaje, vzhled světlý/tmavý. |
+| Settings | Kategorie vlevo: Database, Certificates, Own entities, Counterparty list, Prices and volumes (zaokrouhlení CI, slideru a ceny, koeficient HHV/LHV), Application (vzhled, rozvržení, diagnostika). |
 
 ## Pravidla
 
-- **Cena tranše**: `Price_Base + (CI_Base − CI) × Price_Step`, hodnota `Value = Unit price × Quantity`
+- **Cena tranše**: `Price_Base + slider`, slider = `(CI_Base − CI) × Price_Step`; vážené CI se pro cenu
+  zaokrouhlí na 1 desetinné místo, slider na 1 a cena na 2 (nastavitelné v Settings → Prices and volumes);, hodnota `Value = Unit price × Quantity`
   (v Excelu zůstává vzorec).
 - **Předběžné tranše** (`Preliminary = yes`) se číslují za poslední skutečnou tranší smlouvy.
   Úprava plánu u smlouvy mění existující předběžné tranše na místě (zůstane `Id`, číslo faktury atd.);

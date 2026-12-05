@@ -31,6 +31,8 @@ DEFAULTS: dict = {
     "pdf_export": "none",            # none | excel | libreoffice
     "certificate_quantity": "LHV",   # quantity printed on the PoS: LHV or HHV
     "volume_tolerance": 0.001,       # MWh, preliminary tranche volume match
+    # rounding of the price: weighted CI, slider = (CI_Base - CI) x Price_Step, unit price
+    "pricing": {"ci_decimals": 1, "slider_decimals": 1, "price_decimals": 2},
     # Entity used when a contract has no Entity filled in
     "default_entity": "CEECZ",
     # Our own entities: code used in Contracts.Entity -> details printed on outgoing PoS.

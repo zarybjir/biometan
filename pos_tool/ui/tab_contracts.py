@@ -157,11 +157,12 @@ class ContractsTab(SheetTab):
 
     def after_apply(self, row: dict) -> None:
         if self.plan.changed() or (self.is_new and self.plan.rows()):
-            register.save_preliminary_plan(self.state.db, row.get(C.NUMBER), self.plan.rows())
+            register.save_preliminary_plan(self.state.db, row.get(C.NUMBER), self.plan.rows(),
+                                           register.Pricing.from_settings(self.state.settings))
         else:
             # keep prices of preliminary tranches in line with the contract
             for t in register.tranches_of(self.state.db, row.get(C.NUMBER), preliminary=True):
-                t[T.UNIT_PRICE] = register.unit_price(row, t.get(T.CI))
+                t[T.UNIT_PRICE] = register.unit_price(row, t.get(T.CI), register.Pricing.from_settings(self.state.settings))
                 register.update_tranche_value(t)
 
     def after_delete(self, rows: list[dict]) -> None:

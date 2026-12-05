@@ -23,6 +23,7 @@ from pos_tool.writers import CellOp, SheetOps
 from .fixtures import build
 
 ROOT = Path(__file__).resolve().parent.parent
+PRICING = register.Pricing()
 
 
 @pytest.fixture
@@ -71,7 +72,16 @@ def test_load_types(db):
 
 def test_unit_price_matches_register_example():
     contract = {"Price_Base": 139.75, "Price_Step": 0.7, "CI_Base": -100.0}
-    assert register.unit_price(contract, -88.3) == pytest.approx(131.56)
+    exact = register.Pricing(ci_decimals=2, slider_decimals=2)
+    assert register.unit_price(contract, -88.3, exact) == pytest.approx(131.56)
+
+
+def test_unit_price_rounds_ci_and_slider():
+    contract = {"Price_Base": 139.75, "Price_Step": 0.7, "CI_Base": -100.0}
+    # CI -88.26 -> -88.3; slider (-100 + 88.3) x 0.7 = -8.19 -> -8.2; price 131.55
+    assert register.unit_price(contract, -88.26, PRICING) == pytest.approx(131.55)
+    assert register.Pricing.from_settings(Settings({"pricing": {"ci_decimals": 0}}, path=Path("x"))) == \
+        register.Pricing(ci_decimals=0)
 
 
 def test_preliminary_plan_and_replacement(db):
@@ -79,17 +89,17 @@ def test_preliminary_plan_and_replacement(db):
     register.save_preliminary_plan(db, "S-001", [
         register.PlanRow(datetime(2026, 11, 1), 300.0, -90.0),
         register.PlanRow(datetime(2026, 12, 1), 400.0, -90.0),
-    ])
+    ], PRICING)
     prelim = register.tranches_of(db, "S-001", preliminary=True)
     assert [r[T.NUMBER] for r in prelim] == [1, 2]
     assert prelim[0][T.UNIT_PRICE] == pytest.approx(150 + (-100 + 90) * 0.7)
 
     # same volume -> replaced without asking
-    row, action = register.insert_real_tranche(db, sell, month=datetime(2026, 11, 1), volume=300.0, ci=-90.0,
+    row, action = register.insert_real_tranche(db, sell, month=datetime(2026, 11, 1), volume=300.0, ci=-90.0, pricing=PRICING,
                                                decide=lambda *_: pytest.fail("should not ask"))
     assert action == "replaced" and row[T.NUMBER] == 1
     # different volume, user declines -> inserted, preliminary shifted
-    row, action = register.insert_real_tranche(db, sell, month=datetime(2026, 12, 1), volume=150.0, ci=-90.0,
+    row, action = register.insert_real_tranche(db, sell, month=datetime(2026, 12, 1), volume=150.0, ci=-90.0, pricing=PRICING,
                                                decide=lambda *_: False)
     assert action == "inserted" and row[T.NUMBER] == 2
     assert [r[T.NUMBER] for r in register.tranches_of(db, "S-001", preliminary=True)] == [3]
@@ -243,7 +253,7 @@ def test_tranche_from_pos(db, settings):
         line[P.TRANCHE] = None
     db.tranches.rows = [t for t in db.tranches.rows if t[T.CONTRACT] != "B-001"]
     register.save_preliminary_plan(db, "B-001", [register.PlanRow(datetime(2026, 11, 1), 900.0, -90.0),
-                                                 register.PlanRow(datetime(2026, 12, 1), 900.0, -90.0)])
+                                                 register.PlanRow(datetime(2026, 12, 1), 900.0, -90.0)], PRICING)
     asked = []
     groups = transfer.create_tranches_from_pos(db, settings, lines, decide=lambda p, v: asked.append(v) or True)
     assert len(groups) == 1 and asked == [1000.0]
@@ -251,7 +261,7 @@ def test_tranche_from_pos(db, settings):
     assert tranche[T.NUMBER] == 1 and tranche[T.QUANTITY] == 1000.0 and tranche[T.PRELIMINARY] == "no"
     assert tranche[T.CI] == pytest.approx(-72.84)
     assert tranche[T.SUPPLIER] == "Test Producer SIA" and tranche[T.RECIPIENT] == "Test Trading s.r.o."
-    assert tranche[T.UNIT_PRICE] == register.unit_price(register.find_contract(db, "B-001"), -72.84)
+    assert tranche[T.UNIT_PRICE] == register.unit_price(register.find_contract(db, "B-001"), -72.84, PRICING)
     assert all(line[P.TRANCHE] == 1 for line in lines)
     assert [t[T.NUMBER] for t in register.tranches_of(db, "B-001", preliminary=True)] == [2]
 
@@ -798,12 +808,12 @@ def test_preliminary_plan_updated_in_place(db):
     ids = [t[T.ID] for t in before]
     rows = register.save_preliminary_plan(db, "S-001", [
         register.PlanRow(datetime(2026, 12, 1), 600.0, None),        # December: the second tranche
-        register.PlanRow(datetime(2027, 1, 1), 100.0, -95.0)])       # new month: reuses the first one
+        register.PlanRow(datetime(2027, 1, 1), 100.0, -95.0)], PRICING)       # new month: reuses the first one
     assert [t[T.ID] for t in rows] == [ids[1], ids[0]]
     assert rows[0][T.NUMBER] == 1 and rows[0][T.QUANTITY] == 600.0 and rows[0][T.CI] is None
     assert rows[0][T.UNIT_PRICE] == 150.0                             # no CI: base price, not CI 0
     assert rows[1][T.NUMBER] == 2 and rows[1][T.INVOICE] == "INV-1"
-    rows = register.save_preliminary_plan(db, "S-001", [register.PlanRow(datetime(2026, 12, 1), 600.0, None)])
+    rows = register.save_preliminary_plan(db, "S-001", [register.PlanRow(datetime(2026, 12, 1), 600.0, None)], PRICING)
     assert len(register.tranches_of(db, "S-001", preliminary=True)) == 1 and rows[0][T.ID] == ids[1]
 
 

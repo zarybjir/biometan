@@ -445,7 +445,7 @@ class ExportTab(QWidget):
             text += f"\n{exc}"
         ci = register.weighted_ci([(to_float(s.line.get(P.CI)), s.hhv) for s in selected], None)
         if ci is not None:
-            price = register.unit_price(contract, ci)
+            price = register.unit_price(contract, ci, register.Pricing.from_settings(self.state.settings))
             volume = sum(s.hhv for s in selected)
             if price is not None:
                 text += f"\nCI {ci:.2f} -> {price:.2f} EUR/MWh, {fmt_number(price * volume, 2)} EUR"

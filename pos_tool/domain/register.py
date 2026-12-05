@@ -32,8 +32,23 @@ def direction(contract: dict | None) -> str | None:
     return None
 
 
-def unit_price(contract: dict | None, ci) -> float | None:
-    """Price_Base + (CI_Base - CI) * Price_Step; lower CI means a higher price."""
+@dataclass(frozen=True)
+class Pricing:
+    """Rounding of the price calculation (Settings > Prices)."""
+    ci_decimals: int = 1            # weighted CI used for the price
+    slider_decimals: int = 1        # slider = (CI_Base - CI) x Price_Step [EUR/MWh]
+    price_decimals: int = 2         # unit price
+
+    @classmethod
+    def from_settings(cls, settings) -> "Pricing":
+        cfg = settings.get("pricing") or {}
+        return cls(*(int(cfg.get(key, default)) for key, default in
+                     (("ci_decimals", 1), ("slider_decimals", 1), ("price_decimals", 2))))
+
+
+def unit_price(contract: dict | None, ci, pricing: Pricing) -> float | None:
+    """Price_Base + slider, slider = (CI_Base - CI) * Price_Step; lower CI means a higher price.
+    CI, slider and price are rounded as set in ``pricing``."""
     if not contract:
         return None
     base = to_float(contract.get(C.PRICE_BASE))
@@ -43,8 +58,9 @@ def unit_price(contract: dict | None, ci) -> float | None:
     ci_base = to_float(contract.get(C.CI_BASE))
     step = to_float(contract.get(C.PRICE_STEP)) or 0.0
     if ci_value is None or ci_base is None:
-        return round(base, 2)
-    return round(base + (ci_base - ci_value) * step, 2)
+        return round(base, pricing.price_decimals)
+    slider = round((ci_base - round(ci_value, pricing.ci_decimals)) * step, pricing.slider_decimals)
+    return round(base + slider, pricing.price_decimals)
 
 
 def weighted_ci(pairs, digits: int | None = 2) -> float | None:
@@ -214,7 +230,7 @@ def position_text(contract: dict | None) -> str | None:
     return BUY if side == "in" else SELL if side == "out" else None
 
 
-def add_to_tranche(contract: dict, tranche: dict, volume: float, ci: float | None) -> None:
+def add_to_tranche(contract: dict, tranche: dict, volume: float, ci: float | None, pricing: Pricing) -> None:
     """Add volume to an existing tranche: CI volume-weighted, price from the contract."""
     old_qty = to_float(tranche.get(T.QUANTITY)) or 0.0
     old_ci = to_float(tranche.get(T.CI))
@@ -222,7 +238,7 @@ def add_to_tranche(contract: dict, tranche: dict, volume: float, ci: float | Non
     new_ci = old_ci if ci is None else weighted_ci([(old_ci, max(old_qty, 0.0)), (ci, volume)])
     tranche[T.QUANTITY] = new_qty
     tranche[T.CI] = new_ci
-    price = unit_price(contract, new_ci)
+    price = unit_price(contract, new_ci, pricing)
     if price is not None:
         tranche[T.UNIT_PRICE] = price
     if not tranche.get(T.POSITION):
@@ -248,11 +264,11 @@ class PlanRow:
 
 
 def build_tranche(db: Database, contract: dict, number: int, *, month, volume, ci,
-                  preliminary: bool, delivery_date=None, entity_name=None,
+                  preliminary: bool, pricing: Pricing, delivery_date=None, entity_name=None,
                   counterparty_name=None) -> dict:
     row = db.tranches.new_row()
     supplier, recipient = parties_of(contract, entity_name, counterparty_name)
-    price = unit_price(contract, ci)
+    price = unit_price(contract, ci, pricing)
     row.update({
         T.ID: db.tranches.next_id(),
         T.CONTRACT: contract.get(C.NUMBER),
@@ -271,7 +287,7 @@ def build_tranche(db: Database, contract: dict, number: int, *, month, volume, c
     return row
 
 
-def save_preliminary_plan(db: Database, contract_number, plan: list[PlanRow]) -> list[dict]:
+def save_preliminary_plan(db: Database, contract_number, plan: list[PlanRow], pricing: Pricing) -> list[dict]:
     """Make the preliminary tranches of a contract match the plan (sorted by month, numbered after
     the last real tranche). Existing preliminary tranches are updated in place (same month first),
     so their Id and other columns stay; only the surplus is added or removed. Returns the rows."""
@@ -303,12 +319,12 @@ def save_preliminary_plan(db: Database, contract_number, plan: list[PlanRow]) ->
         number += 1
         if row is None:
             row = build_tranche(db, contract, number, month=item.month, volume=item.volume,
-                                ci=item.ci, preliminary=True)
+                                ci=item.ci, preliminary=True, pricing=pricing)
             db.tranches.rows.append(row)
         else:
             rename_tranche(db, contract_number, -1 - i, contract_number, number)
             row.update({T.NUMBER: number, T.DELIVERY_MONTH: item.month, T.QUANTITY: item.volume,
-                        T.CI: item.ci, T.UNIT_PRICE: unit_price(contract, item.ci)})
+                        T.CI: item.ci, T.UNIT_PRICE: unit_price(contract, item.ci, pricing)})
             update_tranche_value(row)
         out.append(row)
     return out
@@ -319,7 +335,7 @@ def save_preliminary_plan(db: Database, contract_number, plan: list[PlanRow]) ->
 ReplaceDecision = Callable[[dict, float], bool]
 
 
-def insert_real_tranche(db: Database, contract: dict, *, month, volume, ci, delivery_date=None,
+def insert_real_tranche(db: Database, contract: dict, *, month, volume, ci, pricing: Pricing, delivery_date=None,
                         decide: ReplaceDecision | None = None, tolerance: float = 0.001,
                         entity_name=None, counterparty_name=None) -> tuple[dict, str]:
     """Add a real tranche under a contract, consuming preliminary tranches in order.
@@ -347,7 +363,7 @@ def insert_real_tranche(db: Database, contract: dict, *, month, volume, ci, deli
                 row[T.NUMBER] = old + 1
             action = "inserted"
     row = build_tranche(db, contract, number, month=month, volume=volume, ci=ci,
-                        preliminary=False, delivery_date=delivery_date,
+                        preliminary=False, pricing=pricing, delivery_date=delivery_date,
                         entity_name=entity_name, counterparty_name=counterparty_name)
     db.tranches.rows.append(row)
     return row, action

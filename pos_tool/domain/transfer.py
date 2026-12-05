@@ -396,10 +396,10 @@ def _issue(db: Database, settings: Settings, sides: _Sides, source_tranche: dict
     first = previews[0]
     if target_tranche is not None:
         tranche, action = target_tranche, "extended"
-        register.add_to_tranche(target, tranche, round(total, 3), ci)
+        register.add_to_tranche(target, tranche, round(total, 3), ci, register.Pricing.from_settings(settings))
     else:
         tranche, action = register.insert_real_tranche(
-            db, target, month=month, volume=round(total, 3), ci=ci, delivery_date=issue_date,
+            db, target, pricing=register.Pricing.from_settings(settings), month=month, volume=round(total, 3), ci=ci, delivery_date=issue_date,
             decide=decide, tolerance=settings.get("volume_tolerance", 0.001),
             entity_name=first.get(P.SUPPLIER) or None, counterparty_name=first.get(P.RECIPIENT) or None)
     register.link_tranches(source_tranche, tranche)
@@ -501,7 +501,7 @@ def create_tranches_from_pos(db: Database, settings: Settings, lines: list[dict]
         else:
             entity_name, counterparty_name = recipient, supplier
         tranche, action = register.insert_real_tranche(
-            db, contract, month=group.month, volume=volume, ci=ci,
+            db, contract, pricing=register.Pricing.from_settings(settings), month=group.month, volume=volume, ci=ci,
             delivery_date=max(issued) if issued else None, decide=decide,
             tolerance=settings.get("volume_tolerance", 0.001),
             entity_name=entity_name, counterparty_name=counterparty_name)
@@ -560,13 +560,14 @@ def tranche_ci(lines: list[dict], coefficient: float) -> float | None:
                                  for group in by_pos_number(lines).values()])
 
 
-def _reprice(db: Database, contract: dict | None, tranche: dict, coefficient: float) -> list[dict]:
+def _reprice(db: Database, contract: dict | None, tranche: dict, coefficient: float,
+             pricing: register.Pricing) -> list[dict]:
     """CI (from the remaining PoS lines), price and value of a tranche; returns the lines."""
     lines = register.pos_lines_of_tranche(db, tranche.get(T.CONTRACT), tranche.get(T.NUMBER))
     ci = tranche_ci(lines, coefficient)
     if ci is not None:
         tranche[T.CI] = ci
-    price = register.unit_price(contract, tranche.get(T.CI)) if contract else None
+    price = register.unit_price(contract, tranche.get(T.CI), pricing) if contract else None
     if price is not None:
         tranche[T.UNIT_PRICE] = price
     register.update_tranche_value(tranche)
@@ -647,7 +648,7 @@ def remove_from_tranche(db: Database, settings: Settings, tranche: dict, lines: 
         removed = len(chosen)
 
     tranche[T.QUANTITY] = round(max((to_float(tranche.get(T.QUANTITY)) or 0.0) - volume, 0.0), 3)
-    remaining = _reprice(db, contract, tranche, coefficient)
+    remaining = _reprice(db, contract, tranche, coefficient, register.Pricing.from_settings(settings))
     if outgoing:
         # links to source tranches that no longer supply any line of this tranche
         still_sources = {norm_key(register.tranche_ref({T.CONTRACT: s.get(P.CONTRACT), T.NUMBER: s.get(P.TRANCHE)}))
@@ -727,6 +728,6 @@ def set_line_quantities(db: Database, settings: Settings, tranche: dict,
     empty = [r for g in by_pos_number(lines).values()
              if all(line_hhv(r, coefficient_default) <= EPS for r in g) for r in g]
     gone = remove_from_tranche(db, settings, tranche, empty).pos_numbers if empty else []
-    remaining = _reprice(db, contract, tranche, coefficient_default)
+    remaining = _reprice(db, contract, tranche, coefficient_default, register.Pricing.from_settings(settings))
     return RemoveResult(len(empty), round(-delta, 3), gone, returned, not remaining,
                         sum(1 for c in changes if c.hhv <= EPS))

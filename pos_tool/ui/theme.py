@@ -174,6 +174,10 @@ def apply_theme(app: QApplication, name: str = "light") -> None:
         QTableCornerButton::section {{ background: {c['surface_alt']}; border: none; }}
 
         /* ---- containers ---- */
+        QListWidget#settingsNav {{ background: transparent; border: none; outline: none; }}
+        QListWidget#settingsNav::item {{ padding: 0 12px; border-radius: 6px; color: {c['text']}; }}
+        QListWidget#settingsNav::item:hover {{ background: {c['hover']}; }}
+        QListWidget#settingsNav::item:selected {{ background: {c['accent_soft']}; color: {c['accent_text']}; }}
         QGroupBox {{ background: {c['surface']}; border: 1px solid {c['border']}; border-radius: 10px;
             margin-top: 8px; padding: 30px 14px 12px 14px; font-weight: 600; }}
         QGroupBox::title {{ subcontrol-origin: padding; subcontrol-position: top left; left: 14px; top: 10px;

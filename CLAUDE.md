@@ -126,7 +126,10 @@ Zadání a popis karet: `README.md`.
   Zapamatované adresy protistran jsou v Settings `counterparty_info`.
 - Platnost smlouvy v měsíci: `register.contract_valid` (Export nabízí jen platné prodejní smlouvy).
 - Směr smlouvy podle `Entity_Position`: `Buy` = příchozí, `Sell` = odchozí.
-- Cena: `Price_Base + (CI_Base − CI) × Price_Step`, zaokrouhleno na 2 desetinná místa.
+- Cena: `Price_Base + slider`, slider = `(CI_Base − CI) × Price_Step`. Zaokrouhlení podle Settings
+  `pricing` (`register.Pricing`, výchozí: vážené CI na 1 desetinné místo, slider na 1, cena na 2);
+  `unit_price` dostává `Pricing` vždy explicitně (`Pricing.from_settings`).
+- Karta Settings: kategorie vlevo (`nav`), stránky vpravo (`_add_page`, `show_page`).
 - Hodnoty, které na PoS chybí, se doplňují z `Settings.defaults`, ne natvrdo v kódu.
 - Settings: vzory čísel PoS se kontrolují před jakýmkoli přiřazením; polí entit je tolik, kolik entit,
   plus jedno prázdné.

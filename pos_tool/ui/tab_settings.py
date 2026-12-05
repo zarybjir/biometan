@@ -3,13 +3,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
+    QListWidget, QListWidgetItem, QMessageBox, QScrollArea, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
-from ..domain import transfer
+from ..domain import register, transfer
 from ..util import clean_path
 from . import layout as window_layout
 from .dialogs import DiagnosticsDialog
@@ -58,15 +58,19 @@ class SettingsTab(QWidget):
         self.state = state
         self.on_theme = on_theme
         outer = QVBoxLayout(self)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        host = QWidget()
-        layout = QVBoxLayout(host)
-        scroll.setWidget(host)
-        outer.addWidget(scroll, 1)
+        body = QHBoxLayout()
+        outer.addLayout(body, 1)
+        # categories on the left, one page per category on the right
+        self.nav = QListWidget()
+        self.nav.setObjectName("settingsNav")
+        self.nav.setFixedWidth(220)
+        self.pages = QStackedWidget()
+        body.addWidget(self.nav)
+        body.addWidget(self.pages, 1)
+        self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
 
-        files = QGroupBox("Files")
-        f = QFormLayout(files)
+        database = QGroupBox("Database")
+        f = QFormLayout(database)
         self.database = PathField("file", EXCEL_FILTER)
         self.template = PathField("file", "Excel (*.xlsx)")
         self.output = PathField("dir")
@@ -98,9 +102,6 @@ class SettingsTab(QWidget):
         load_db.clicked.connect(self.load_database)
         self.database.picked.connect(lambda *_: self.load_database())
         self.database.edit.returnPressed.connect(self.load_database)
-        f.addRow("PoS template:", self.template)
-        f.addRow("Output folder for certificates:", self.output)
-        f.addRow("Certificate documents (archive):", self.archive)
         f.addRow("Backup folder:", self.backup)
         f.addRow("Backups to keep:", self.keep)
         f.addRow("Save method:", self.save_method)
@@ -110,7 +111,12 @@ class SettingsTab(QWidget):
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         f.addRow("", hint)
-        layout.addWidget(files)
+
+        files = QGroupBox("Certificate files")
+        ff = QFormLayout(files)
+        ff.addRow("PoS template:", self.template)
+        ff.addRow("Output folder for certificates:", self.output)
+        ff.addRow("Certificate documents (archive):", self.archive)
 
         parties = QGroupBox("Counterparty list")
         p = QFormLayout(parties)
@@ -132,7 +138,6 @@ class SettingsTab(QWidget):
         self.cp_status.setObjectName("muted")
         self.cp_status.setWordWrap(True)
         p.addRow("", self.cp_status)
-        layout.addWidget(parties)
 
         entities = QGroupBox("Own entities (outgoing PoS)")
         self.entity_form = e = QFormLayout(entities)
@@ -146,10 +151,31 @@ class SettingsTab(QWidget):
         note.setObjectName("muted")
         note.setWordWrap(True)
         e.addRow("", note)
-        layout.addWidget(entities)
 
-        output = QGroupBox("Outgoing PoS and defaults for missing values")
+        output = QGroupBox("Outgoing PoS")
         o = QFormLayout(output)
+        missing_values = QGroupBox("Defaults for values missing on the PoS")
+        m = QFormLayout(missing_values)
+        prices = QGroupBox("Price calculation")
+        pr = QFormLayout(prices)
+        volumes = QGroupBox("Volumes")
+        v = QFormLayout(volumes)
+        self.pricing = {}
+        for key, label, tip in (
+                ("ci_decimals", "Weighted CI rounded to [decimals]:", "CI of the tranche as used for the price"),
+                ("slider_decimals", "Slider rounded to [decimals]:",
+                 "Slider = (CI_Base - CI) x Price_Step, the price change in EUR/MWh"),
+                ("price_decimals", "Unit price rounded to [decimals]:", "")):
+            spin = QSpinBox()
+            spin.setRange(0, 6)
+            spin.setMaximumWidth(120)
+            spin.setToolTip(tip)
+            self.pricing[key] = spin
+            pr.addRow(label, spin)
+        formula = QLabel("Unit price = Price_Base + slider, slider = (CI_Base - CI) x Price_Step.")
+        formula.setObjectName("muted")
+        formula.setWordWrap(True)
+        pr.addRow("", formula)
         self.quantity = QComboBox()
         self.quantity.addItems(["LHV", "HHV"])
         self.pdf = QComboBox()
@@ -160,6 +186,8 @@ class SettingsTab(QWidget):
         self.tolerance = QDoubleSpinBox()
         self.tolerance.setDecimals(3)
         self.tolerance.setRange(0, 1000)
+        for spin in (self.coefficient, self.tolerance):
+            spin.setMaximumWidth(160)
         self.product = QLineEdit()
         self.custody = QLineEdit()
         self.eu_red = QCheckBox("EU RED compliant material")
@@ -172,19 +200,18 @@ class SettingsTab(QWidget):
             self.yes_no[key] = combo
         o.addRow("Quantity printed on PoS:", self.quantity)
         o.addRow("PDF export:", self.pdf)
-        o.addRow("HHV/LHV coefficient:", self.coefficient)
-        o.addRow("Preliminary tranche volume tolerance [MWh]:", self.tolerance)
-        o.addRow("Type of product:", self.product)
-        o.addRow("Chain of custody:", self.custody)
-        o.addRow("", self.eu_red)
-        o.addRow("Eec GHG method:", self.eec_method)
-        o.addRow("Fulfils Art. 29 RED:", self.yes_no["art29"])
-        o.addRow("Waste / residue:", self.yes_no["waste_residue"])
-        o.addRow("Low ILUC risk:", self.yes_no["low_iluc"])
-        o.addRow("Intermediate crop:", self.yes_no["intermediate_crop"])
-        layout.addWidget(output)
+        v.addRow("HHV/LHV coefficient:", self.coefficient)
+        v.addRow("Preliminary tranche volume tolerance [MWh]:", self.tolerance)
+        m.addRow("Type of product:", self.product)
+        m.addRow("Chain of custody:", self.custody)
+        m.addRow("", self.eu_red)
+        m.addRow("Eec GHG method:", self.eec_method)
+        m.addRow("Fulfils Art. 29 RED:", self.yes_no["art29"])
+        m.addRow("Waste / residue:", self.yes_no["waste_residue"])
+        m.addRow("Low ILUC risk:", self.yes_no["low_iluc"])
+        m.addRow("Intermediate crop:", self.yes_no["intermediate_crop"])
 
-        general = QGroupBox("General")
+        general = QGroupBox("Application")
         g = QFormLayout(general)
         self.theme = QComboBox()
         self.theme.addItems(["light", "dark"])
@@ -214,8 +241,15 @@ class SettingsTab(QWidget):
         layout_row.addWidget(self.layout_label)
         g.addRow("Layout:", layout_row)
         self._show_layout_state()
-        layout.addWidget(general)
-        layout.addStretch(1)
+
+        for title, groups in (("Database", [database]),
+                              ("Certificates", [files, output, missing_values]),
+                              ("Own entities", [entities]),
+                              ("Counterparty list", [parties]),
+                              ("Prices and volumes", [prices, volumes]),
+                              ("Application", [general])):
+            self._add_page(title, groups)
+        self.nav.setCurrentRow(0)
 
         buttons = QHBoxLayout()
         self.save_btn = button("Save settings", variant="primary")
@@ -244,6 +278,25 @@ class SettingsTab(QWidget):
             widget.valueChanged.connect(self._mark_dirty)
         for widget in self.findChildren(QCheckBox):
             widget.toggled.connect(self._mark_dirty)
+
+    def _add_page(self, title: str, groups: list[QGroupBox]) -> None:
+        host = QWidget()
+        column = QVBoxLayout(host)
+        for group in groups:
+            column.addWidget(group)
+        column.addStretch(1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(host)
+        self.pages.addWidget(scroll)
+        item = QListWidgetItem(title)
+        item.setSizeHint(QSize(0, 38))
+        self.nav.addItem(item)
+
+    def show_page(self, title: str) -> None:
+        items = self.nav.findItems(title, Qt.MatchExactly)
+        if items:
+            self.nav.setCurrentItem(items[0])
 
     def _mark_dirty(self, *_):
         if not self._loading:
@@ -304,6 +357,9 @@ class SettingsTab(QWidget):
         self.pdf.setCurrentText(s.get("pdf_export", "none"))
         self.coefficient.setValue(float(s.default("hhv_lhv_coefficient")))
         self.tolerance.setValue(float(s.get("volume_tolerance", 0.001)))
+        pricing = register.Pricing.from_settings(s)
+        for key, spin in self.pricing.items():
+            spin.setValue(getattr(pricing, key))
         self.product.setText(s.default("product_type"))
         self.custody.setText(s.default("chain_of_custody"))
         self.eu_red.setChecked(bool(s.default("eu_red_compliant")))
@@ -382,6 +438,7 @@ class SettingsTab(QWidget):
         bad = [f"{code}: {error}" for code, cfg in entities.items()
                if (error := transfer.pattern_error(cfg["pos_number_pattern"]))]
         if bad:
+            self.show_page("Own entities")
             QMessageBox.warning(self, "Settings", "\n".join(bad))
             return False
         old_db, old_cp = s["database_path"], dict(s["counterparty_list"])
@@ -402,6 +459,7 @@ class SettingsTab(QWidget):
         s["pdf_export"] = self.pdf.currentText()
         s["save_method"] = self.save_method.currentText()
         s["volume_tolerance"] = self.tolerance.value()
+        s["pricing"] = {key: spin.value() for key, spin in self.pricing.items()}
         d = s["defaults"]
         d["hhv_lhv_coefficient"] = self.coefficient.value()
         d["product_type"] = self.product.text().strip()
