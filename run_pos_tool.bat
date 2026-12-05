@@ -26,7 +26,18 @@ if errorlevel 1 (
     if errorlevel 1 goto :import_failed
 )
 
-%PY% -m pos_tool %*
+rem Without a console window: pythonw next to python.exe; the console closes right away.
+rem "run_pos_tool.bat console" keeps the console (start-up messages, for troubleshooting).
+if /i "%~1"=="console" goto :console
+set "PYW="
+for /f "delims=" %%i in ('%PY% -c "import os, sys; p = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe'); print(p if os.path.exists(p) else '')"') do set "PYW=%%i"
+if defined PYW (
+    start "" "%PYW%" -m pos_tool %*
+    exit /b 0
+)
+
+:console
+if /i "%~1"=="console" (%PY% -m pos_tool) else (%PY% -m pos_tool %*)
 if errorlevel 1 (
     echo.
     echo The application ended with an error. Details are above and in pos_tool_error.log.

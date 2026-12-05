@@ -17,7 +17,7 @@ CONTRACT_HEADERS = [
 TRANCHE_HEADERS = [
     "Id", "Contract number", "Tranche number", "Delivery date", "Delivery month (mass balance)",
     "Supplier", "Recipient", "Quantity HHV [MWh]", "Total emmissions", "Unit price [EUR/MWh]",
-    "Value [EUR]", "Invoice number", "Accounting month", "Preliminary",
+    "Value [EUR]", "Invoice number", "Accounting month", "Preliminary", "Position", "Source", "Destination",
 ]
 POS_HEADERS = [
     "PoS_Number", "GO Batch number", "Batch", "Line", "Contract_Number", "Tranche number",

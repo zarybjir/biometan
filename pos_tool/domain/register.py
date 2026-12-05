@@ -7,7 +7,7 @@ from typing import Callable
 
 from ..schema import BUY, NO, SELL, YES, C, P, T
 from ..store import Database
-from ..util import norm_key, to_float, to_int
+from ..util import join_refs, norm_key, split_refs, to_float, to_int, to_text
 
 
 # ---------------------------------------------------------------- contracts
@@ -89,6 +89,76 @@ def find_tranche(db: Database, contract_number, number) -> dict | None:
     return None
 
 
+def tranche_ref(row: dict) -> str:
+    """Reference of a tranche in Source / Destination: <contract>#<tranche number>."""
+    return f"{to_text(row.get(T.CONTRACT)) or ''}#{to_int(row.get(T.NUMBER)) or ''}"
+
+
+def parse_tranche_ref(ref: str) -> tuple[str, int | None]:
+    contract, _, number = (ref or "").rpartition("#")
+    return contract.strip(), to_int(number)
+
+
+def add_link(row: dict, column: str, ref: str) -> None:
+    row[column] = join_refs(split_refs(row.get(column)) + [ref])
+
+
+def link_tranches(source: dict, destination: dict) -> None:
+    """Source tranche (purchase) -> destination tranche (sale) in the Source/Destination columns."""
+    add_link(destination, T.SOURCE, tranche_ref(source))
+    add_link(source, T.DESTINATION, tranche_ref(destination))
+
+
+def linked_tranches(db: Database, row: dict, column: str) -> list[dict]:
+    out = []
+    for ref in split_refs(row.get(column)):
+        contract, number = parse_tranche_ref(ref)
+        found = find_tranche(db, contract, number)
+        if found is not None:
+            out.append(found)
+    return out
+
+
+def rename_contract_refs(db: Database, old, new) -> int:
+    """Contract number changed: update Source/Destination references; returns changed cells."""
+    old_key, changed = norm_key(old), 0
+    for row in db.tranches.rows:
+        for column in (T.SOURCE, T.DESTINATION):
+            refs = split_refs(row.get(column))
+            renamed = [f"{to_text(new)}#{n}" if norm_key(c) == old_key else r
+                       for r, (c, n) in ((r, parse_tranche_ref(r)) for r in refs)]
+            if renamed != refs:
+                row[column] = join_refs(renamed)
+                changed += 1
+    return changed
+
+
+def position_text(contract: dict | None) -> str | None:
+    side = direction(contract)
+    return BUY if side == "in" else SELL if side == "out" else None
+
+
+def add_to_tranche(contract: dict, tranche: dict, volume: float, ci: float | None) -> None:
+    """Add volume to an existing tranche: CI volume-weighted, price from the contract."""
+    old_qty = to_float(tranche.get(T.QUANTITY)) or 0.0
+    old_ci = to_float(tranche.get(T.CI))
+    new_qty = round(old_qty + (volume or 0.0), 3)
+    if ci is None:
+        new_ci = old_ci
+    elif old_ci is None or old_qty <= 0:
+        new_ci = ci
+    else:
+        new_ci = round((old_ci * old_qty + ci * volume) / new_qty, 2)
+    tranche[T.QUANTITY] = new_qty
+    tranche[T.CI] = new_ci
+    price = unit_price(contract, new_ci)
+    if price is not None:
+        tranche[T.UNIT_PRICE] = price
+    if not tranche.get(T.POSITION):
+        tranche[T.POSITION] = position_text(contract)
+    update_tranche_value(tranche)
+
+
 def tranche_month(row: dict) -> datetime | None:
     month = row.get(T.DELIVERY_MONTH) or row.get(T.DELIVERY_DATE)
     return datetime(month.year, month.month, 1) if month else None
@@ -126,6 +196,7 @@ def build_tranche(db: Database, contract: dict, number: int, *, month, volume, c
         T.UNIT_PRICE: price,
         T.VALUE: round(volume * price, 2) if volume is not None and price is not None else None,
         T.PRELIMINARY: YES if preliminary else NO,
+        T.POSITION: position_text(contract),
     })
     return row
 

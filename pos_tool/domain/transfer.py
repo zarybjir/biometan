@@ -198,7 +198,7 @@ def resolve_counterparty(parties: CounterpartyList, name, settings: Settings | N
 def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
              source_tranche: dict, selections: list[Selection], target_contract_number,
              issue_date: datetime, decide: register.ReplaceDecision | None = None,
-             ask: Ask | None = None) -> TransferResult:
+             ask: Ask | None = None, target_tranche: dict | None = None) -> TransferResult:
     """Issue outgoing PoS for the selected lines.
 
     With ``ask`` the user is asked for everything that is missing (entity, PoS number pattern,
@@ -213,6 +213,14 @@ def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
     warnings: list[str] = []
     if register.direction(target) != "out":
         warnings.append(f"Contract {target.get(C.NUMBER)} is not a sales contract (Entity_Position).")
+    # target_tranche: existing real tranche of the target contract that receives the volume;
+    # without it a new tranche is created (replacing preliminary tranches in order)
+    if target_tranche is not None:
+        if norm_key(target_tranche.get(T.CONTRACT)) != norm_key(target.get(C.NUMBER)):
+            raise TransferError(f"Tranche {register.tranche_ref(target_tranche)} does not belong to contract "
+                                f"{to_text(target.get(C.NUMBER))}.")
+        if register.is_preliminary(target_tranche):
+            raise TransferError("Certificates can be added to a real tranche only, not to a preliminary one.")
 
     coefficient_default = settings.default("hhv_lhv_coefficient")
     index = TransferIndex(db, coefficient_default)
@@ -298,10 +306,15 @@ def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
                         f"{target.get(C.CI_MIN)} .. {target.get(C.CI_MAX)}.")
     month = register.tranche_month(source_tranche) or datetime(issue_date.year, issue_date.month, 1)
 
-    tranche, action = register.insert_real_tranche(
-        db, target, month=month, volume=round(total, 3), ci=ci, delivery_date=issue_date,
-        decide=decide, tolerance=settings.get("volume_tolerance", 0.001),
-        entity_name=first.get(P.SUPPLIER) or None, counterparty_name=first.get(P.RECIPIENT) or None)
+    if target_tranche is not None:
+        tranche, action = target_tranche, "extended"
+        register.add_to_tranche(target, tranche, round(total, 3), ci)
+    else:
+        tranche, action = register.insert_real_tranche(
+            db, target, month=month, volume=round(total, 3), ci=ci, delivery_date=issue_date,
+            decide=decide, tolerance=settings.get("volume_tolerance", 0.001),
+            entity_name=first.get(P.SUPPLIER) or None, counterparty_name=first.get(P.RECIPIENT) or None)
+    register.link_tranches(source_tranche, tranche)
 
     groups: "OrderedDict[str, list[tuple[Selection, dict]]]" = OrderedDict()
     for sel, preview in zip(selections, previews):

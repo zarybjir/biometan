@@ -53,6 +53,15 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
   Kód se porovnává bez ohledu na velikost písmen, mezery a interpunkci; uznává se i název entity.
 - **Číslo PoS**: podle vzoru v Settings, např. `CZ{yyyy}{mm}{seq:02d}` → `CZ20261201`
   (měsíc podle data vystavení, pořadí = další volné číslo).
+- **Vazby tranší**: volitelné sloupce v listu Tranches `Position` (Buy/Sell), `Source` (z jaké
+  nákupní tranše certifikáty přišly) a `Destination` (na jaké prodejní tranše odešly). Odkaz má tvar
+  `<číslo smlouvy>#<číslo tranše>`, více hodnot odděluje `;`. Vyplňuje je export; při přejmenování
+  smlouvy se odkazy upraví.
+- **Přidání certifikátů do existující tranše**: Export → „Into tranche“ (New tranche / Tranche N).
+  Objem se přičte, CI se přepočte váženým průměrem a cena podle smlouvy. Z karty Tranches: detail
+  tranše → seznam certifikátů tranše → „Add certificates“ otevře Export s touto tranší.
+- **Bez okna konzole**: `run_pos_tool.bat` spustí aplikaci přes `pythonw` a konzoli hned zavře.
+  `run_pos_tool.bat console` nechá konzoli otevřenou (hlášky při spouštění, hledání chyb).
 - **Tabulky**: nad každým sloupcem je filtr (`text` obsahuje, `!text` neobsahuje, `=text` rovná se,
   `>10`, `<=5`, `>1.11.2026` porovnání, `-` prázdné). Zaškrtávání oblasti: označit řádky (tažení,
   Shift, Ctrl) a kliknout na zaškrtávací pole jednoho z nich nebo stisknout mezerník – nastaví se všem

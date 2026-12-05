@@ -11,14 +11,14 @@ from pathlib import Path
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-    QMessageBox, QTableWidget, QVBoxLayout,
+    QMessageBox, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
 from .. import certificate, schema
 from ..domain import register, transfer
 from ..domain.counterparties import check_pos_row
 from ..schema import C, P, T
-from ..util import add_months, fmt_month, norm_key, to_float, to_int, to_text
+from ..util import add_months, fmt_month, fmt_number, norm_key, to_float, to_int, to_text
 from .theme import style_table
 from ..domain import missing
 from .dialogs import asker
@@ -253,6 +253,82 @@ class TranchesTab(SheetTab):
         self.toolbar.insertWidget(3, self.price_btn)
         self.toolbar.insertWidget(4, self.show_preliminary)
         self.price_btn.clicked.connect(self.recalculate_price)
+        self.on_add_certificates = None     # set by the main window: callable(contract, tranche number)
+
+        # certificates of the open tranche, below the editor
+        self.certs_box = QGroupBox("Certificates")
+        box = QVBoxLayout(self.certs_box)
+        self.certs = QTableWidget(0, len(self.CERT_COLUMNS))
+        self.certs.setHorizontalHeaderLabels([c for c, _ in self.CERT_COLUMNS])
+        self.certs.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        style_table(self.certs, row_height=28)
+        self.certs.horizontalHeader().setStretchLastSection(True)
+        box.addWidget(self.certs, 1)
+        row = QHBoxLayout()
+        self.certs_label = QLabel()
+        self.certs_label.setObjectName("muted")
+        self.add_certs_btn = button("Add certificates", primary=True,
+                                    tooltip="Open Export with this tranche as the target")
+        self.add_certs_btn.clicked.connect(self.add_certificates)
+        row.addWidget(self.certs_label, 1)
+        row.addWidget(self.add_certs_btn)
+        box.addLayout(row)
+        self.certs.setMinimumHeight(90)
+        # editor and certificates in a vertical splitter (drag the bar to change the heights)
+        from PySide6.QtWidgets import QSplitter, QWidget
+        editor_item = self.side_layout.takeAt(0)
+        editor_box = QWidget()
+        editor_layout = QVBoxLayout(editor_box)
+        editor_layout.setContentsMargins(0, 0, 0, 0)
+        editor_layout.addLayout(editor_item.layout())
+        split = QSplitter(Qt.Vertical)
+        split.setChildrenCollapsible(False)
+        split.addWidget(editor_box)
+        split.addWidget(self.certs_box)
+        split.setStretchFactor(0, 3)
+        split.setStretchFactor(1, 2)
+        self.side_layout.insertWidget(0, split, 1)
+
+    CERT_COLUMNS = [("PoS", P.NUMBER), ("Line", P.LINE), ("Feedstock", P.FEEDSTOCK), ("HHV [MWh]", P.HHV),
+                    ("CI", P.CI), ("Previous PoS", P.PREVIOUS), ("Following PoS", P.FOLLOWING)]
+
+    def on_editor_opened(self) -> None:
+        self.certs.setRowCount(0)
+        row = self.current
+        if row is None or self.is_new:
+            self.certs_label.setText("")
+            self.add_certs_btn.setEnabled(False)
+            return
+        lines = sorted(register.pos_lines_of_tranche(self.state.db, row.get(T.CONTRACT), row.get(T.NUMBER)),
+                       key=lambda r: (norm_key(r.get(P.NUMBER)), to_int(r.get(P.LINE)) or 0))
+        for line in lines:
+            r = self.certs.rowCount()
+            self.certs.insertRow(r)
+            for c, (_, column) in enumerate(self.CERT_COLUMNS):
+                value = line.get(column)
+                if column in (P.HHV, P.CI):
+                    text = fmt_number(value, 3 if column == P.HHV else 2)
+                else:
+                    text = to_text(value) or ""
+                item = QTableWidgetItem(text)
+                if column in (P.LINE, P.HHV, P.CI):
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                self.certs.setItem(r, c, item)
+        self.certs.resizeColumnsToContents()
+        total = sum(to_float(line.get(P.HHV)) or 0.0 for line in lines)
+        numbers = len({norm_key(line.get(P.NUMBER)) for line in lines})
+        self.certs_label.setText(f"{numbers} PoS, {len(lines)} lines, {fmt_number(total)} MWh")
+        contract = register.find_contract(self.state.db, row.get(T.CONTRACT))
+        outgoing = register.direction(contract) == "out"
+        real = not register.is_preliminary(row)
+        self.add_certs_btn.setEnabled(outgoing and real)
+        self.add_certs_btn.setToolTip("Open Export with this tranche as the target" if outgoing and real else
+                                      "Only for real tranches of sales contracts")
+
+    def add_certificates(self) -> None:
+        if self.current is None or self.on_add_certificates is None:
+            return
+        self.on_add_certificates(self.current.get(T.CONTRACT), self.current.get(T.NUMBER))
 
     def _apply_preliminary(self, show: bool) -> None:
         self.proxy.set_extra(None if show else (lambda row: not register.is_preliminary(row)))
@@ -421,6 +497,7 @@ class ContractsTab(SheetTab):
                 if answer == QMessageBox.Yes:
                     for t in linked:
                         t[T.CONTRACT] = values.get(C.NUMBER)
+                    register.rename_contract_refs(self.state.db, old, values.get(C.NUMBER))
         return True
 
     def after_apply(self, row: dict) -> None:

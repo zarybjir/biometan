@@ -90,6 +90,7 @@ class MainWindow(QMainWindow):
         self.overview_tab = OverviewTab(state)
         self.prediction_tab = PredictionTab(state)
         self.settings_tab = SettingsTab(state, on_theme=self.set_theme)
+        self.tranches_tab.on_add_certificates = self.add_certificates
         for title, widget in (("Import", self.import_tab), ("Export", self.export_tab),
                               ("Certificates", self.certificates_tab), ("Tranches", self.tranches_tab),
                               ("Contracts", self.contracts_tab), ("Overview", self.overview_tab),
@@ -144,6 +145,11 @@ class MainWindow(QMainWindow):
             event.accept()
         else:
             event.ignore()
+
+    def add_certificates(self, contract, tranche_number) -> None:
+        """Tranches -> Add certificates: Export with the tranche preset as the target."""
+        self.tabs.setCurrentWidget(self.export_tab)
+        self.export_tab.preset(contract, tranche_number)
 
     def set_theme(self, name: str) -> None:
         apply_theme(QApplication.instance(), name)

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout,
     QHeaderView, QLabel, QMessageBox, QSplitter, QTableWidget, QTableWidgetItem, QTreeWidget,
@@ -113,12 +113,16 @@ class ExportTab(QWidget):
         self.target_info = QLabel("")
         self.target_info.setObjectName("muted")
         self.target_info.setWordWrap(True)
+        self.target_tranche = QComboBox()
+        self.target_tranche.setToolTip("New tranche, or add the certificates to an existing tranche "
+                                       "of the contract (volume, CI and price are updated).")
         self.issue_date = date_edit()
         self.generate_box = QCheckBox("Generate certificate files")
         self.generate_box.setChecked(True)
         self.transfer_btn = button("Transfer certificates", primary=True)
         form.addRow("Transfer to contract:", self.target)
         form.addRow("", self.target_info)
+        form.addRow("Into tranche:", self.target_tranche)
         form.addRow("Date of issuance:", self.issue_date)
         form.addRow("", self.generate_box)
         form.addRow("", self.transfer_btn)
@@ -135,6 +139,7 @@ class ExportTab(QWidget):
         self.all_btn.clicked.connect(lambda: self.check_all(True))
         self.none_btn.clicked.connect(lambda: self.check_all(False))
         self.target.currentIndexChanged.connect(self.update_target_info)
+        self.target.currentIndexChanged.connect(lambda *_: self.fill_target_tranches())
         self.transfer_btn.clicked.connect(self.run_transfer)
         state.data_changed.connect(self.load)
         self.load()
@@ -159,6 +164,7 @@ class ExportTab(QWidget):
         self.current = None
         db = self.state.db
         self.fill_targets()
+        self.fill_target_tranches()
         if db is None:
             self.show_lines()
             return
@@ -216,6 +222,44 @@ class ExportTab(QWidget):
         for col in range(self.tree.columnCount()):
             self.tree.resizeColumnToContents(col)
         self.tree.setColumnWidth(1, min(self.tree.columnWidth(1), 160))
+
+    def fill_target_tranches(self, keep: int | None = None) -> None:
+        """'New tranche' and the real tranches of the target contract."""
+        if keep is None:
+            keep = self.target_tranche.currentData()
+        self.target_tranche.blockSignals(True)
+        self.target_tranche.clear()
+        self.target_tranche.addItem("New tranche", None)
+        db, contract = self.state.db, self.target.currentData()
+        if db is not None and contract:
+            for row in sorted(register.tranches_of(db, contract, preliminary=False),
+                              key=lambda r: to_int(r.get(T.NUMBER)) or 0):
+                number = to_int(row.get(T.NUMBER))
+                self.target_tranche.addItem(
+                    f"Tranche {number} - {fmt_month(register.tranche_month(row)) or 'no month'}, "
+                    f"{fmt_number(row.get(T.QUANTITY))} MWh", number)
+        index = self.target_tranche.findData(keep) if keep is not None else 0
+        self.target_tranche.setCurrentIndex(max(index, 0))
+        self.target_tranche.blockSignals(False)
+
+    def preset(self, contract_number, tranche_number=None) -> None:
+        """Open the export for adding certificates to a tranche (from the Tranches tab)."""
+        db = self.state.db
+        tranche = register.find_tranche(db, contract_number, tranche_number) if db and tranche_number else None
+        month = register.tranche_month(tranche) if tranche else None
+        if month is not None:
+            self.month.blockSignals(True)
+            self.month.setDate(QDate(month.year, month.month, 1))
+            self.month.blockSignals(False)
+            self.load()
+        index = self.target.findData(to_text(contract_number))
+        if index < 0:
+            for i in range(self.target.count()):
+                if norm_key(self.target.itemData(i)) == norm_key(contract_number):
+                    index = i
+        if index >= 0:
+            self.target.setCurrentIndex(index)
+        self.fill_target_tranches(keep=to_int(tranche_number))
 
     def fill_targets(self) -> None:
         current = self.target.currentData()
@@ -298,7 +342,7 @@ class ExportTab(QWidget):
         self.details["Total price"].setText(f"{fmt_number(t.tranche.get(T.VALUE), 2)} EUR")
         self.details["CI"].setText(fmt_number(t.tranche.get(T.CI), 2))
         following = to_text(contract.get(C.FOLLOWING))
-        if following:
+        if following and self.target_tranche.currentData() is None:   # keep a preset target tranche
             index_target = self.target.findData(following)
             if index_target < 0:
                 for i in range(self.target.count()):
@@ -398,9 +442,11 @@ class ExportTab(QWidget):
             QMessageBox.warning(self, "Transfer", "Set the output folder for certificates in Settings first.")
             return
         volume = sum(s.hhv for s in selected)
+        tranche_number = self.target_tranche.currentData()
+        into = f", tranche {tranche_number} (added to the existing volume)" if tranche_number else ", new tranche"
         answer = QMessageBox.question(
             self, "Transfer certificates",
-            f"Transfer {fmt_number(volume)} MWh ({len(selected)} lines) to contract {target}?")
+            f"Transfer {fmt_number(volume)} MWh ({len(selected)} lines) to contract {target}{into}?")
         if answer != QMessageBox.Yes:
             return
         import time
@@ -411,7 +457,9 @@ class ExportTab(QWidget):
                 self.state.db, self.state.settings, self.state.parties,
                 source_tranche=self.current.tranche, selections=selected, target_contract_number=target,
                 issue_date=qdate_to_datetime(self.issue_date.date()), decide=self.ask_replace,
-                ask=asker(self))
+                ask=asker(self),
+                target_tranche=register.find_tranche(self.state.db, target, tranche_number)
+                if tranche_number else None)
         except transfer.Cancelled:
             self.state.discard()
             return

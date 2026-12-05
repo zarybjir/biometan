@@ -105,14 +105,32 @@ def main(argv: list[str] | None = None) -> int:
     return result
 
 
+def _message_box(text: str) -> None:
+    """Started without a console (pythonw): show start-up errors in a Windows message box."""
+    if sys.stderr is not None or not sys.platform.startswith("win"):
+        return
+    try:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, text, "PoS tool", 0x10)
+    except Exception:
+        pass
+
+
 def run() -> int:
     try:
-        return main()
+        result = main()
+        if result:
+            _message_box(f"PoS tool could not start. Details are in {LOG_FILE}.\n"
+                         "Run 'run_pos_tool.bat console' to see the start-up messages.")
+        return result
     except Exception:
         text = traceback.format_exc()
-        print(text, file=sys.stderr)
+        if sys.stderr:
+            print(text, file=sys.stderr)
         path = log_error(text)
-        print(f"\nThe error was written to {path}", file=sys.stderr)
+        if sys.stderr:
+            print(f"\nThe error was written to {path}", file=sys.stderr)
+        _message_box(f"PoS tool could not start:\n{text[-800:]}\n\nDetails: {path}")
         return 1
 
 

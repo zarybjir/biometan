@@ -65,6 +65,10 @@ class T:
     INVOICE = "Invoice number"
     ACCOUNTING_MONTH = "Accounting month"
     PRELIMINARY = "Preliminary"
+    # optional link columns (used when present in the workbook)
+    POSITION = "Position"            # Buy / Sell
+    SOURCE = "Source"                # tranche(s) the PoS came from: "<contract>#<tranche>;..."
+    DESTINATION = "Destination"      # tranche(s) the PoS were sent to
 
 
 class P:
@@ -161,6 +165,7 @@ TRANCHES_DEF = SheetDef(
         T.DELIVERY_DATE: DATE, T.DELIVERY_MONTH: MONTH, T.ACCOUNTING_MONTH: MONTH,
         T.QUANTITY: NUMBER, T.CI: NUMBER, T.UNIT_PRICE: NUMBER, T.VALUE: NUMBER,
         T.PRELIMINARY: BOOL_TEXT,
+        T.POSITION: TEXT, T.SOURCE: TEXT, T.DESTINATION: TEXT,
     },
     formulas={T.VALUE: "={col:" + T.UNIT_PRICE + "}{row}*{col:" + T.QUANTITY + "}{row}"},
 )

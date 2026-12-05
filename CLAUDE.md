@@ -58,6 +58,11 @@ Zadání a popis karet: `README.md`.
 - Filtry sloupců: `ui/column_filter.py` (`ColumnFilterRow`, `matches`); `FilterProxy.column_filters`
   pro modely, `hide_rows` pro QTableWidget. Zaškrtnutí označené oblasti: `widgets.install_check_area`
   a `column_filter.install_check_area_widget` (kliknutí do označení nemění výběr).
+- Vazby tranší: `register.link_tranches` (Source/Destination, `<smlouva>#<tranše>`, `;`),
+  `add_to_tranche` (přičtení objemu, vážené CI), `rename_contract_refs`. Sloupce jsou volitelné –
+  když v sešitu chybí, hodnoty se nezapisují.
+- `run_pos_tool.bat` spouští `pythonw` (bez konzole); chyby při startu ukáže MessageBox
+  (`__main__._message_box`) a log. Parametr `console` = spuštění s konzolí.
 - Doklady PoS hledá `archive.find_documents` (Settings `certificate_archive`).
 - Chybějící údaje se nehlásí chybou, ale dotazem (`domain/missing.py`, dialog `ui/dialogs.py`):
   doménové funkce dostanou `ask` a dotazy pokládají před jakoukoli změnou dat; zrušení = `Cancelled`.

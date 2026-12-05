@@ -7,7 +7,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 
-from PySide6.QtCore import QDate  # noqa: E402
+from PySide6.QtCore import QDate, Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from pos_tool.config import Settings  # noqa: E402
@@ -158,3 +158,33 @@ def test_filter_conditions():
     assert matches(">=1.11.2026", "26.11.2026", dt(2026, 11, 26)) and not matches("<1.11.2026", "26.11.2026")
     assert matches("-", "") and not matches("-", "x")
     assert matches("=b-001", "B-001") and not matches("=b-00", "B-001")
+
+
+def test_tranche_certificates_and_add(window):
+    win, db, _ = window
+    export = win.export_tab
+    export.month.setDate(QDate(2026, 11, 1))
+    export.load()
+    export.tree.setCurrentItem(export.tree.topLevelItem(0))
+    export.lines.item(0, 0).setCheckState(Qt.Checked)
+    export.run_transfer()                                   # creates sales tranche 1 of S-001
+    saved = Database(db).load()
+    sale = next(t for t in saved.tranches.rows if t["Contract number"] == "S-001" and t["Preliminary"] == "no")
+    tab = win.tranches_tab
+    row = next(r for r in tab.sheet.rows if r is not None and r["Contract number"] == "S-001"
+               and r["Tranche number"] == sale["Tranche number"])
+    tab.open_editor(row, False)
+    assert tab.certs.rowCount() == 1 and tab.add_certs_btn.isEnabled()
+    tab.add_certificates()
+    assert win.tabs.currentWidget() is export
+    assert export.target.currentData() == "S-001" and export.target_tranche.currentData() == sale["Tranche number"]
+    export.tree.setCurrentItem(export.tree.topLevelItem(0))
+    assert export.target_tranche.currentData() == sale["Tranche number"]   # not reset by the tranche choice
+    export.lines.item(0, 0).setCheckState(Qt.Checked)
+    before = len(Database(db).load().tranches.rows)
+    export.run_transfer()
+    again = Database(db).load()
+    assert len(again.tranches.rows) == before
+    extended = next(t for t in again.tranches.rows if t["Contract number"] == "S-001"
+                    and t["Tranche number"] == sale["Tranche number"])
+    assert extended["Quantity HHV [MWh]"] > sale["Quantity HHV [MWh]"] and extended["Source"] == "B-001#1"

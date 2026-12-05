@@ -505,3 +505,42 @@ def test_find_certificate_documents(tmp_path):
     assert archive.find_documents(root, [{P.NUMBER: "NOPE", P.ISSUANCE: datetime(2026, 11, 1)}]) == []
     assert archive._is_month_folder("listopad", 11) and archive._is_month_folder("11_2026", 11, 2026)
     assert not archive._is_month_folder("2025-11", 11, 2026)
+
+
+def test_transfer_links_tranches_and_adds_to_existing(db_path, settings, parties):
+    db = Database(db_path).load()
+    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+    lines = incoming.lines
+    first = transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
+                              selections=[transfer.Selection(lines[0], 300.0)],
+                              target_contract_number="S-001", issue_date=datetime(2026, 12, 3),
+                              decide=lambda *_: True)
+    sale = first.tranche
+    assert sale[T.POSITION] == "Sell" and sale[T.SOURCE] == "B-001#1"
+    assert incoming.tranche[T.DESTINATION] == f"S-001#{sale[T.NUMBER]}"
+    count = len(db.tranches.rows)
+    # add more certificates to the same sales tranche
+    second = transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
+                               selections=[transfer.Selection(lines[1], 100.0)],
+                               target_contract_number="S-001", issue_date=datetime(2026, 12, 4),
+                               decide=lambda *_: True, target_tranche=sale)
+    assert second.tranche is sale and second.tranche_action == "extended"
+    assert len(db.tranches.rows) == count
+    assert sale[T.QUANTITY] == pytest.approx(400)
+    assert sale[T.VALUE] == pytest.approx(round(sale[T.QUANTITY] * sale[T.UNIT_PRICE], 2))
+    assert sale[T.SOURCE] == "B-001#1"                    # same source only once
+    assert all(r[P.TRANCHE] == sale[T.NUMBER] for r in second.new_rows)
+    assert len(register.pos_lines_of_tranche(db, "S-001", sale[T.NUMBER])) == 2
+    # preliminary tranche cannot be a target
+    prelim = register.tranches_of(db, "S-001", preliminary=True)
+    if prelim:
+        with pytest.raises(transfer.TransferError):
+            transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
+                              selections=[transfer.Selection(lines[0], 1.0)], target_contract_number="S-001",
+                              issue_date=datetime(2026, 12, 4), target_tranche=prelim[0])
+    # round trip and rename of the contract
+    db.save()
+    again = Database(db_path).load()
+    assert register.find_tranche(again, "B-001", 1)[T.DESTINATION] == f"S-001#{sale[T.NUMBER]}"
+    assert register.rename_contract_refs(again, "S-001", "S-001A") == 1
+    assert register.find_tranche(again, "B-001", 1)[T.DESTINATION] == f"S-001A#{sale[T.NUMBER]}"
