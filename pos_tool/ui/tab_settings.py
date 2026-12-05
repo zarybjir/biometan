@@ -87,7 +87,7 @@ class SettingsTab(QWidget):
         self.db_status = QLabel()
         self.db_status.setWordWrap(True)
         self.db_status.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        load_db = button("Load database", primary=True)
+        load_db = button("Load database", variant="primary")
         load_db.setToolTip("Save the path and load the database now")
         status_row = QHBoxLayout()
         status_row.addWidget(self.db_status, 1)
@@ -229,7 +229,7 @@ class SettingsTab(QWidget):
         layout.addStretch(1)
 
         buttons = QHBoxLayout()
-        self.save_btn = button("Save settings", primary=True)
+        self.save_btn = button("Save settings", variant="primary")
         self.revert_btn = button("Revert")
         self.reload_btn = button("Reload data")
         buttons.addWidget(self.save_btn)

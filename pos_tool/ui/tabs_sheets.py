@@ -286,7 +286,7 @@ class TranchesTab(SheetTab):
         self.certs_toggle.toggled.connect(self._toggle_certs)
         self.certs_label = QLabel()
         self.certs_label.setObjectName("muted")
-        self.add_certs_btn = button("Add certificates", primary=True,
+        self.add_certs_btn = button("Add certificates", variant="primary",
                                     tooltip="Open Export with this tranche as the target")
         self.add_certs_btn.clicked.connect(self.add_certificates)
         head.addWidget(self.certs_toggle)

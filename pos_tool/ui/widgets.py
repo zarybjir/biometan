@@ -3,48 +3,58 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import QDate, QEvent, QObject, Qt, Signal
+from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDateEdit, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QMessageBox, QPushButton, QScrollArea, QSplitter, QTableView, QVBoxLayout, QWidget,
+    QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea, QSplitter, QTableView, QVBoxLayout, QWidget,
 )
 
 from .. import schema
+from ..domain.missing import Cancelled
 from ..store import Sheet, coerce
 from ..util import is_blank, norm_key
+from .column_filter import ColumnFilterRow, install_check_area as _install_area
 from .models import FilterProxy, SheetModel, display
 from .state import AppState
 from .theme import style_table
 
 
-def button(text: str, primary: bool = False, tooltip: str | None = None, variant: str | None = None) -> QPushButton:
+def button(text: str, tooltip: str | None = None, variant: str | None = None) -> QPushButton:
     """Push button; variant: primary, danger or ghost."""
     widget = QPushButton(text)
-    kind = variant or ("primary" if primary else None)
-    if kind:
-        widget.setProperty("variant", kind)
+    if variant:
+        widget.setProperty("variant", variant)
     widget.setCursor(Qt.PointingHandCursor)
     if tooltip:
         widget.setToolTip(tooltip)
     return widget
 
 
+def date_edit(value: datetime | None = None, month: bool = False) -> QDateEdit:
+    """Date field with a calendar; ``month`` shows MM/yyyy (first day of the month)."""
+    edit = QDateEdit()
+    edit.setDisplayFormat("MM/yyyy" if month else "dd.MM.yyyy")
+    edit.setCalendarPopup(True)
+    moment = value or datetime.today()
+    edit.setDate(QDate(moment.year, moment.month, 1 if month else moment.day))
+    return edit
+
+
 def month_edit(value: datetime | None = None) -> QDateEdit:
-    edit = QDateEdit()
-    edit.setDisplayFormat("MM/yyyy")
-    edit.setCalendarPopup(True)
-    moment = value or datetime.today()
-    edit.setDate(QDate(moment.year, moment.month, 1))
-    return edit
+    return date_edit(value, month=True)
 
 
-def date_edit(value: datetime | None = None) -> QDateEdit:
-    edit = QDateEdit()
-    edit.setDisplayFormat("dd.MM.yyyy")
-    edit.setCalendarPopup(True)
-    moment = value or datetime.today()
-    edit.setDate(QDate(moment.year, moment.month, moment.day))
-    return edit
+def attempt(parent, state, title: str, action):
+    """Run a change of the data; on failure (or a cancelled question) the in-memory changes are
+    discarded and the error is shown. Returns (True, result) or (False, None)."""
+    try:
+        return True, action()
+    except Cancelled:
+        state.discard()
+    except Exception as exc:
+        state.discard()
+        QMessageBox.warning(parent, title, f"{exc}\n\nUnsaved changes were discarded.")
+    return False, None
 
 
 def qdate_to_datetime(value: QDate) -> datetime:
@@ -84,41 +94,15 @@ PLACEHOLDERS = {
 
 
 def install_check_area(view, model: SheetModel, proxy) -> None:
-    """Check a marked area at once.
-
-    Clicking the checkbox of a row inside a selection of several rows sets all selected rows
-    (the click does not change the selection); Space toggles the selected rows."""
+    """Check a marked area at once (see column_filter.install_check_area)."""
     if not model.checkable:
         return
-
-    def selected_source_rows() -> list[int]:
-        return sorted({proxy.mapToSource(i).row() for i in view.selectionModel().selectedRows()})
-
-    def set_rows(rows: list[int], checked: bool) -> None:
-        model.set_all_checked([model.row_at(r) for r in rows], checked)
-
-    class AreaFilter(QObject):
-        def eventFilter(self, obj, event):
-            kind = event.type()
-            if kind == QEvent.KeyPress and event.key() == Qt.Key_Space:
-                rows = selected_source_rows()
-                if rows:
-                    set_rows(rows, not all(id(model.row_at(r)) in model.checked for r in rows))
-                    return True
-            if kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton \
-                    and event.modifiers() == Qt.NoModifier:
-                index = view.indexAt(event.position().toPoint())
-                if index.isValid() and index.column() == 0:
-                    rows = selected_source_rows()
-                    row = proxy.mapToSource(index).row()
-                    if len(rows) > 1 and row in rows:
-                        set_rows(rows, id(model.row_at(row)) not in model.checked)
-                        return True
-            return False
-
-    view._area_filter = AreaFilter(view)
-    view.installEventFilter(view._area_filter)
-    view.viewport().installEventFilter(view._area_filter)
+    _install_area(
+        view,
+        selected_rows=lambda: sorted({proxy.mapToSource(i).row() for i in view.selectionModel().selectedRows()}),
+        is_checked=lambda r: id(model.row_at(r)) in model.checked,
+        set_rows=lambda rows, checked: model.set_all_checked([model.row_at(r) for r in rows], checked),
+        row_of=lambda index: proxy.mapToSource(index).row())
 
 
 class FilterBar(QWidget):
@@ -161,6 +145,7 @@ class RecordEditor(QWidget):
         super().__init__(parent)
         self.sheet = sheet
         self.fields: dict[str, QWidget] = {}
+        self.loaded: dict[str, tuple[str, object]] = {}    # field -> (text, value) when the row was loaded
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         self.title = QLabel()
@@ -203,19 +188,27 @@ class RecordEditor(QWidget):
                 self.form.addRow(name, widget)
 
     def load(self, row: dict | None) -> None:
-        for name, widget in self.fields.items():
-            text = editor_text(self.sheet.type_of(name), row.get(name) if row else None)
-            if isinstance(widget, QComboBox):
-                widget.setCurrentText(text)
-            else:
-                widget.setText(text)
+        self.loaded = {}
+        for name in self.fields:
+            value = row.get(name) if row else None
+            self.set_value(name, value)
+            self.loaded[name] = (self._text(name), value)
+
+    def _text(self, name: str) -> str:
+        widget = self.fields[name]
+        return widget.currentText() if isinstance(widget, QComboBox) else widget.text()
 
     def values(self) -> tuple[dict, list[str]]:
+        """Values of the fields. A field whose text was not changed keeps the exact loaded value
+        (the text shows a number with 10 digits, a date without seconds ...)."""
         values, errors = {}, []
-        for name, widget in self.fields.items():
+        for name in self.fields:
             if name in self.sheet.definition.formulas:
                 continue
-            text = widget.currentText() if isinstance(widget, QComboBox) else widget.text()
+            text = self._text(name)
+            if name in self.loaded and self.loaded[name][0] == text:
+                values[name] = self.loaded[name][1]
+                continue
             kind = self.sheet.type_of(name)
             value = coerce(kind, text)
             if value is None and not is_blank(text):
@@ -263,8 +256,7 @@ class SheetTab(QWidget):
             self.check_marked_btn.clicked.connect(lambda: self.check_marked(True))
             self.uncheck_marked_btn.clicked.connect(lambda: self.check_marked(False))
             self.uncheck_all_btn = button("Uncheck all", variant="ghost", tooltip="Remove all checks")
-            self.uncheck_all_btn.clicked.connect(
-                lambda: self.model.set_all_checked(list(self.model.checked_rows()), False))
+            self.uncheck_all_btn.clicked.connect(self.uncheck_all)
         self.count_label = QLabel()
         self.count_label.setObjectName("muted")
         self.toolbar.addWidget(self.count_label)
@@ -293,7 +285,6 @@ class SheetTab(QWidget):
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.doubleClicked.connect(lambda *_: self.edit_selected())
         self.splitter.addWidget(self.table)
-        from .column_filter import ColumnFilterRow
         self.column_filters = ColumnFilterRow(self.table, skip={0} if self.checkable else set())
         self._filters_host.addWidget(self.column_filters)
         self.column_filters.changed.connect(self._column_filter)
@@ -309,6 +300,7 @@ class SheetTab(QWidget):
         side_layout.setSpacing(10)
         self.side_layout = side_layout
         self.editor: RecordEditor | None = None
+        self._sized_for: tuple | None = None
         editor_box = QWidget()
         self.editor_host = QVBoxLayout(editor_box)
         self.editor_host.setContentsMargins(0, 0, 0, 0)
@@ -318,7 +310,7 @@ class SheetTab(QWidget):
         self.editor_row.addWidget(editor_box)
         side_layout.addWidget(self.editor_row, 1)
         buttons = QHBoxLayout()
-        self.save_btn = button("Save", primary=True)
+        self.save_btn = button("Save", variant="primary")
         self.refresh_btn = button("Refresh", tooltip="Discard unsaved changes")
         self.side_delete_btn = button("Delete", variant="danger")
         self.close_btn = button("Close", variant="ghost")
@@ -367,7 +359,7 @@ class SheetTab(QWidget):
                 if self.current is not None:
                     self.editor.load(self.current)
         layout_key = tuple(self.model.columns)
-        if layout_key != getattr(self, "_sized_for", None):   # keep widths on refresh
+        if layout_key != self._sized_for:   # keep widths on refresh
             self._sized_for = layout_key
             self.table.resizeColumnsToContents()
             for column in range(self.model.columnCount()):
@@ -385,14 +377,16 @@ class SheetTab(QWidget):
         if rows:
             self.model.set_all_checked(rows, checked)
 
+    def uncheck_all(self) -> None:
+        self.model.set_all_checked(self.model.checked_rows(), False)
+
     def _context_menu(self, pos) -> None:
-        from PySide6.QtWidgets import QMenu
         menu = QMenu(self)
         count = len(self.selected_rows())
         menu.addAction(f"Check marked ({count})", lambda: self.check_marked(True))
         menu.addAction(f"Uncheck marked ({count})", lambda: self.check_marked(False))
         menu.addSeparator()
-        menu.addAction("Uncheck all", lambda: self.model.set_all_checked(list(self.model.checked_rows()), False))
+        menu.addAction("Uncheck all", self.uncheck_all)
         menu.exec(self.table.viewport().mapToGlobal(pos))
 
     def _column_filter(self, conditions: dict) -> None:
@@ -490,11 +484,7 @@ class SheetTab(QWidget):
         if self.is_new:
             self.sheet.rows.append(self.current)
         row = self.current
-        try:
-            self.after_apply(row)
-        except Exception as exc:
-            QMessageBox.critical(self, "Save failed", f"{exc}\n\nUnsaved changes were discarded.")
-            self.state.discard()
+        if not attempt(self, self.state, "Save failed", lambda: self.after_apply(row))[0]:
             return
         self.is_new = False
         if self.state.save(self):

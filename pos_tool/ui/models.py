@@ -1,13 +1,16 @@
 """Qt table models for sheet rows and pandas frames."""
 from __future__ import annotations
 
+import math
 from datetime import datetime
 
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
+from PySide6.QtGui import QFont
 
 from .. import schema
 from ..store import Sheet
 from ..util import fmt_date, fmt_month, is_blank, to_float
+from .column_filter import matches
 
 SORT_ROLE = Qt.UserRole + 1
 
@@ -45,12 +48,12 @@ def sort_key(kind: str, value):
 class SheetModel(QAbstractTableModel):
     """Rows of a Sheet; optional leading checkbox column."""
 
-    def __init__(self, sheet: Sheet | None = None, checkable: bool = False, columns: list[str] | None = None):
+    def __init__(self, sheet: Sheet | None = None, checkable: bool = False):
         super().__init__()
         self.sheet = sheet
         self.checkable = checkable
-        self.checked: set[int] = set()  # id() of checked rows
-        self.columns = columns or self._visible(sheet)
+        self.checked: dict[int, dict] = {}  # id() -> checked row (held, so the id is not reused)
+        self.columns = self._visible(sheet)
         self.kinds = [sheet.type_of(c) for c in self.columns] if sheet else []
 
     @staticmethod
@@ -65,7 +68,7 @@ class SheetModel(QAbstractTableModel):
         self.columns = self._visible(sheet)
         self.kinds = [sheet.type_of(c) for c in self.columns] if sheet else []
         live = {id(r) for r in (sheet.rows if sheet else [])}
-        self.checked &= live
+        self.checked = {key: row for key, row in self.checked.items() if key in live}
         self.endResetModel()
 
     def refresh(self) -> None:
@@ -139,9 +142,9 @@ class SheetModel(QAbstractTableModel):
             row = self.sheet.rows[index.row()]
             state = Qt.CheckState(value) if not isinstance(value, Qt.CheckState) else value
             if state == Qt.Checked:
-                self.checked.add(id(row))
+                self.checked[id(row)] = row
             else:
-                self.checked.discard(id(row))
+                self.checked.pop(id(row), None)
             self.dataChanged.emit(index, index, [Qt.CheckStateRole])
             return True
         return False
@@ -151,7 +154,10 @@ class SheetModel(QAbstractTableModel):
 
     def set_all_checked(self, rows: list[dict], checked: bool) -> None:
         for r in rows:
-            (self.checked.add if checked else self.checked.discard)(id(r))
+            if checked:
+                self.checked[id(r)] = r
+            else:
+                self.checked.pop(id(r), None)
         if self.rowCount():
             self.dataChanged.emit(self.index(0, 0), self.index(self.rowCount() - 1, 0), [Qt.CheckStateRole])
 
@@ -193,7 +199,6 @@ class FilterProxy(QSortFilterProxyModel):
             if not self.extra(model.row_at(source_row)):
                 return False
         if self.column_filters:
-            from .column_filter import matches
             for column, condition in self.column_filters.items():
                 index = model.index(source_row, column)
                 shown = str(model.data(index, Qt.DisplayRole) or "")
@@ -257,16 +262,14 @@ class FrameModel(QAbstractTableModel):
         value = self.frame.iat[index.row(), index.column()]
         column = self.frame.columns[index.column()]
         if role == Qt.DisplayRole:
-            if hasattr(value, "strftime"):
-                return value.strftime("%m/%Y")
+            if value is None or (isinstance(value, float) and math.isnan(value)) or str(value) == "NaT":
+                return ""
             if isinstance(value, float):
-                decimals = self.formats.get(column, 2)
-                return f"{value:,.{decimals}f}".replace(",", " ")
-            return "" if value is None or (isinstance(value, float) and value != value) else str(value)
+                return f"{value:,.{self.formats.get(column, 2)}f}".replace(",", " ")
+            return str(value)
         if role == Qt.TextAlignmentRole and isinstance(value, (int, float)) and not isinstance(value, bool):
             return int(Qt.AlignRight | Qt.AlignVCenter)
         if role == Qt.FontRole and str(self.frame.iat[index.row(), 0]) == "Total":
-            from PySide6.QtGui import QFont
             font = QFont()
             font.setBold(True)
             return font

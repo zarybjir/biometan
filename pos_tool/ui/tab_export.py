@@ -129,7 +129,7 @@ class ExportTab(QWidget):
         self.issue_date = date_edit()
         self.generate_box = QCheckBox("Generate certificate files")
         self.generate_box.setChecked(True)
-        self.transfer_btn = button("Transfer certificates", primary=True)
+        self.transfer_btn = button("Transfer certificates", variant="primary")
         form.addRow("Transfer to contract:", self.target)
         form.addRow("", self.target_info)
         form.addRow("Into tranche:", self.target_tranche)

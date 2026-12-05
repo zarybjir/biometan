@@ -12,7 +12,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 
-from PySide6.QtCore import QPoint, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, Signal
 from PySide6.QtWidgets import QAbstractItemView, QLineEdit, QWidget
 
 from ..util import to_datetime, to_float
@@ -156,10 +156,38 @@ def hide_rows(table, conditions: dict[int, str]) -> None:
         table.setRowHidden(row, not visible)
 
 
-def install_check_area_widget(table, column: int = 0) -> None:
-    """QTableWidget version of widgets.install_check_area (checkbox items in ``column``)."""
-    from PySide6.QtCore import QEvent, QObject
+def install_check_area(view, selected_rows, is_checked, set_rows, column: int = 0,
+                       row_of=lambda index: index.row()) -> None:
+    """Check a marked area at once: clicking the checkbox of a row inside a selection of several
+    rows sets all selected rows (the selection stays); Space toggles the selected rows.
+    selected_rows() -> rows, is_checked(row), set_rows(rows, checked); row_of(index) -> row."""
 
+    class AreaFilter(QObject):
+        def eventFilter(self, obj, event):
+            kind = event.type()
+            if kind == QEvent.KeyPress and event.key() == Qt.Key_Space:
+                rows = selected_rows()
+                if rows:
+                    set_rows(rows, not all(is_checked(r) for r in rows))
+                    return True
+            if kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton \
+                    and event.modifiers() == Qt.NoModifier:
+                index = view.indexAt(event.position().toPoint())
+                if index.isValid() and index.column() == column:
+                    rows = selected_rows()
+                    row = row_of(index)
+                    if len(rows) > 1 and row in rows:
+                        set_rows(rows, not is_checked(row))
+                        return True
+            return False
+
+    view._area_filter = AreaFilter(view)
+    view.installEventFilter(view._area_filter)
+    view.viewport().installEventFilter(view._area_filter)
+
+
+def install_check_area_widget(table, column: int = 0) -> None:
+    """install_check_area for a QTableWidget with checkbox items in ``column``."""
     def selected_rows() -> list[int]:
         return sorted({i.row() for i in table.selectedIndexes() if not table.isRowHidden(i.row())})
 
@@ -173,24 +201,4 @@ def install_check_area_widget(table, column: int = 0) -> None:
         item = table.item(row, column)
         return item is not None and item.checkState() == Qt.Checked
 
-    class AreaFilter(QObject):
-        def eventFilter(self, obj, event):
-            kind = event.type()
-            if kind == QEvent.KeyPress and event.key() == Qt.Key_Space:
-                rows = selected_rows()
-                if rows:
-                    set_rows(rows, not all(is_checked(r) for r in rows))
-                    return True
-            if kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton \
-                    and event.modifiers() == Qt.NoModifier:
-                index = table.indexAt(event.position().toPoint())
-                if index.isValid() and index.column() == column:
-                    rows = selected_rows()
-                    if len(rows) > 1 and index.row() in rows:
-                        set_rows(rows, not is_checked(index.row()))
-                        return True
-            return False
-
-    table._area_filter = AreaFilter(table)
-    table.installEventFilter(table._area_filter)
-    table.viewport().installEventFilter(table._area_filter)
+    install_check_area(table, selected_rows, is_checked, set_rows, column)

@@ -72,7 +72,7 @@ class MissingInfoDialog(QDialog):
         buttons.addStretch(1)
         cancel = button("Cancel", variant="ghost")
         cancel.clicked.connect(self.reject)
-        self.ok = button("Issue PoS", primary=True)
+        self.ok = button("Issue PoS", variant="primary")
         self.ok.clicked.connect(self.accept)
         buttons.addWidget(cancel)
         buttons.addWidget(self.ok)
@@ -131,7 +131,7 @@ class DiagnosticsDialog(QDialog):
         close.clicked.connect(self.accept)
         self.copy = button("Copy report")
         self.copy.clicked.connect(lambda: QApplication.clipboard().setText(self.text.toPlainText()))
-        self.start = button("Run", primary=True)
+        self.start = button("Run", variant="primary")
         self.start.clicked.connect(self.run)
         for widget in (close, self.copy, self.start):
             buttons.addWidget(widget)

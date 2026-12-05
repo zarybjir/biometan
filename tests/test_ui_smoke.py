@@ -5,7 +5,7 @@ from datetime import datetime
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+pytest.importorskip("PySide6.QtWidgets")
 
 from PySide6.QtCore import QDate, Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
@@ -292,3 +292,27 @@ def test_analytics_computed_when_shown(window):
     win.tabs.setCurrentWidget(win.prediction_tab)
     QApplication.processEvents()
     assert win.prediction_tab.model.rowCount() > 0
+
+
+def test_editor_keeps_exact_values_of_untouched_fields(tmp_path):
+    from pos_tool.schema import P
+    from pos_tool.ui.widgets import RecordEditor
+    QApplication.instance() or QApplication([])
+    db = Database(build(tmp_path / "register.xlsx")).load()
+    row = db.pos.rows[0]
+    row[P.LHV] = 727.2727272727273
+    editor = RecordEditor(db.pos)
+    editor.load(row)
+    editor.fields[P.FEEDSTOCK].setText("Straw")
+    values, errors = editor.values()
+    assert not errors and values[P.LHV] == 727.2727272727273 and values[P.FEEDSTOCK] == "Straw"
+    editor.fields[P.LHV].setText("727.5")
+    assert editor.values()[0][P.LHV] == 727.5
+
+
+def test_frame_model_blank_values():
+    pd = pytest.importorskip("pandas")
+    from pos_tool.ui.models import FrameModel
+    model = FrameModel(pd.DataFrame({"a": [float("nan"), 1.5], "b": [pd.NaT, "x"]}))
+    assert model.data(model.index(0, 0)) == "" and model.data(model.index(0, 1)) == ""
+    assert model.data(model.index(1, 0)) == "1.50"
