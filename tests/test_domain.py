@@ -517,7 +517,9 @@ def test_transfer_links_tranches_and_adds_to_existing(db_path, db, settings, par
     assert sale[T.VALUE] == pytest.approx(round(sale[T.QUANTITY] * sale[T.UNIT_PRICE], 2))
     assert sale[T.SOURCE] == "B-001#1"                    # same source only once
     assert all(r[P.TRANCHE] == sale[T.NUMBER] for r in second.new_rows)
-    assert len(register.pos_lines_of_tranche(db, "S-001", sale[T.NUMBER])) == 2
+    assert len(second.new_rows) == 2                      # the whole PoS, the other line with 0
+    assert len(register.pos_lines_of_tranche(db, "S-001", sale[T.NUMBER])) == \
+        len(first.new_rows) + len(second.new_rows)
     # preliminary tranche cannot be a target
     prelim = register.tranches_of(db, "S-001", preliminary=True)
     if prelim:
@@ -677,13 +679,13 @@ def test_xml_writer_used_and_keeps_workbook(db_path, settings, parties, tmp_path
         if name in before:
             assert after.read(name) == before[name], name
     again = Database(path).load()
-    assert len(again.pos.rows) == 3 and len(again.tranches.rows) == len(db.tranches.rows)
-    new_line = again.pos.rows[-1]
+    assert len(again.pos.rows) == 4 and len(again.tranches.rows) == len(db.tranches.rows)
+    new_line = again.pos.rows[-2]
     assert new_line[P.HHV] == 300 and isinstance(new_line[P.ISSUANCE], datetime)
     wb = openpyxl.load_workbook(path)
     ws = wb["PoS"]
     assert ws.cell(row=4, column=1).fill.fgColor.rgb.endswith("FFFF00")      # style of the row above
-    assert ws.auto_filter.ref.endswith("4")                                    # filter grows
+    assert ws.auto_filter.ref.endswith("5")                                    # filter grows
     assert wb["Notes"]["B2"].value == "keep me" and wb["Tranches"]["A1"].font.bold
     tranches = wb["Tranches"]
     last = tranches.max_row
@@ -803,7 +805,7 @@ def test_xml_writer_on_excel_style_sheet(db_path, settings, parties, tmp_path):
     xml = zipfile.ZipFile(out).read(name).decode()
     assert xml.count("xmlns:x14ac") == 1 and 'x14ac:dyDescent' in xml and "<wrap" not in xml
     wb = openpyxl.load_workbook(out)                      # parses cleanly
-    assert wb["PoS"]["A1"].value == "PoS_Number" and wb["PoS"].max_row == 4
+    assert wb["PoS"]["A1"].value == "PoS_Number" and wb["PoS"].max_row == 5
     assert Database(out).load().pos.rows[-1][P.HHV] == 50
 
 
@@ -901,3 +903,26 @@ def test_sync_links_both_sides(db):
     assert purchase[T.DESTINATION] == "S-001#7"
     register.sync_links(db, "S-001#7", T.SOURCE, register.tranche_ref(purchase), None)
     assert not purchase[T.DESTINATION]
+
+
+def test_transfer_moves_all_lines_of_a_pos(db, settings, parties, incoming):
+    lines = incoming.lines
+    result = transfer.transfer(
+        db, settings, parties, source_tranche=incoming.tranche,
+        selections=[transfer.Selection(lines[1], 0.0), transfer.Selection(lines[0], 500.0)],
+        target_contract_number="S-001", issue_date=datetime(2026, 12, 3), decide=lambda *_: True)
+    out = result.new_rows
+    assert [r[P.LINE] for r in out] == [1, 2]
+    assert [r[P.HHV] for r in out] == [500.0, 0.0]
+    assert out[1][P.PREVIOUS] == "LV-TEST-001#2"
+    assert result.tranche[T.QUANTITY] == pytest.approx(500)
+    index = transfer.TransferIndex(db, 1.1)
+    assert index.remaining(lines[1]) == pytest.approx(transfer.line_hhv(lines[1], 1.1))
+
+    # a line left out is added with 0; volume 0 everywhere is refused
+    lines_left = [transfer.Selection(lines[0], 100.0)]
+    assert len(transfer.whole_pos(index, lines_left)) == 2
+    with pytest.raises(transfer.TransferError):
+        transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
+                          selections=[transfer.Selection(lines[0], 0.0)],
+                          target_contract_number="S-001", issue_date=datetime(2026, 12, 3))

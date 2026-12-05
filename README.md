@@ -69,6 +69,10 @@ celé: s chybným vzorem čísla PoS se neuloží nic.
   (`Start_Date` … `End_Date`; konec v 06:00 nebo o půlnoci 1. dne v měsíci patří k předchozímu
   měsíci; chybějící datum platnost neomezuje). Při „Add certificates“ z tranše se její smlouva
   nabídne i mimo platnost s poznámkou „not valid in this month“.
+- **Víceřádkový PoS v Exportu**: PoS se převádí vždy celý. Zaškrtnutí jednoho řádku zaškrtne
+  i ostatní řádky téhož PoS (stejně odškrtnutí). Převáděný objem lze nastavit u každého řádku zvlášť,
+  i 0 – řádek pak v odchozím PoS zůstane s nulovým množstvím. Dokud má aspoň jeden řádek nepřevedený
+  objem, zobrazuje se PoS v Exportu se všemi řádky (u vyčerpaných je maximum 0).
 - **Přidání certifikátů do existující tranše**: Export → „Into tranche“ (New tranche / Tranche N).
   Objem se přičte, CI se přepočte váženým průměrem a cena podle smlouvy. Z karty Tranches: detail
   tranše → „PoS list“ (rozbalí seznam certifikátů na polovinu výšky detailu) → „Add certificates“

@@ -310,12 +310,14 @@ class ExportTab(QWidget):
         lines = sorted(t.lines, key=lambda r: (norm_key(r.get(P.NUMBER)), to_int(r.get(P.LINE)) or 0))
         self.lines.blockSignals(True)
         pos_filter = self.pos_filter
+        # a PoS moves as a whole: all its lines are shown while any of them has volume left
+        open_pos = {key for key, group in transfer.by_pos_number(lines).items()
+                    if sum(index.remaining(r) for r in group) > transfer.EPS}
         for line in lines:
-            if pos_filter and norm_key(line.get(P.NUMBER)) != pos_filter:
+            key = norm_key(line.get(P.NUMBER))
+            if key not in open_pos or (pos_filter and key != pos_filter):
                 continue
             available = index.remaining(line)
-            if available <= transfer.EPS:
-                continue
             r = self.lines.rowCount()
             self.lines.insertRow(r)
             self.line_rows.append(line)
@@ -373,16 +375,20 @@ class ExportTab(QWidget):
         if spin is None:
             return
         checked = item.checkState() == Qt.Checked
-        spin.setEnabled(checked)
-        spin.setValue(spin.maximum() if checked else 0.0)
+        if spin.isEnabled() != checked:                 # a volume set by hand stays when checked again
+            spin.setEnabled(checked)
+            spin.setValue(spin.maximum() if checked else 0.0)
         if not self._bulk:
-            self.update_sum()
+            self.set_checked([item.row()], checked)        # the other lines of the PoS follow
 
     def marked_rows(self) -> list[int]:
         return sorted({i.row() for i in self.lines.selectedIndexes() if not self.lines.isRowHidden(i.row())})
 
     def set_checked(self, rows, checked: bool) -> None:
-        """Check / uncheck rows; the sum is computed once at the end."""
+        """Check / uncheck rows together with all lines of their PoS (a PoS moves as a whole);
+        the sum is computed once at the end."""
+        keys = {norm_key(self.line_rows[r].get(P.NUMBER)) for r in rows}
+        rows = [r for r, line in enumerate(self.line_rows) if norm_key(line.get(P.NUMBER)) in keys]
         self._bulk = True
         try:
             for row in rows:
@@ -412,17 +418,15 @@ class ExportTab(QWidget):
     def selections(self) -> list[transfer.Selection]:
         out = []
         for r, line in enumerate(self.line_rows):
-            if self.lines.item(r, 0).checkState() == Qt.Checked:
-                value = self.lines.cellWidget(r, 9).value()
-                if value > 0:
-                    out.append(transfer.Selection(line, value))
+            if self.lines.item(r, 0).checkState() == Qt.Checked:     # 0 too: the line stays in the PoS
+                out.append(transfer.Selection(line, self.lines.cellWidget(r, 9).value()))
         return out
 
     def update_sum(self, *_) -> None:
         selected = self.selections()
         total = sum(s.hhv for s in selected)
         self.sum_label.setText(f"Selected: {fmt_number(total)} MWh ({len(selected)} lines)")
-        self.transfer_btn.setEnabled(bool(selected) and self.target.count() > 0)
+        self.transfer_btn.setEnabled(total > transfer.EPS and self.target.count() > 0)
         self.update_target_info(selected=selected)
 
     def update_target_info(self, *_, selected: list[transfer.Selection] | None = None) -> None:

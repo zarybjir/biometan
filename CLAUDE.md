@@ -109,6 +109,9 @@ Zadání a popis karet: `README.md`.
   `RefsField` + `RefPicker` pro Source/Destination). Ruční změna Source/Destination → `register.sync_links`
   (opačný odkaz u druhé tranše). `create_tranches_from_pos` propojí tranše přes `TransferIndex.sources`
   (i starší `Previous PoS` jen s číslem PoS) a `followers`.
+- Export převádí PoS vždy celý (`transfer.whole_pos`: chybějící řádky téhož PoS a tranše s objemem 0,
+  řazení podle `Line`); v UI zaškrtnutí řádku zaškrtne celý PoS (`ExportTab.set_checked`) a PoS je
+  vidět, dokud má některý řádek zbytek. Nulové řádky dostanou `Previous PoS`/`Following PoS` jako ostatní.
 - Odebrání řádků z tranše: `transfer.remove_from_tranche` (vrací objem zdrojům, `register.remove_link`).
   Mazání řádků v Certificates jde přes ni (`CertificatesTab.remove`); smazaná tranše → `register.unlink_tranche`.
   PoS se nerozděluje: část řádků víceřádkového PoS se jen vynuluje (množství 0, `Sn` a CI beze změny);

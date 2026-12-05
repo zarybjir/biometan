@@ -167,6 +167,7 @@ def test_tranche_certificates_and_add(window):
     export.load()
     export.tree.setCurrentItem(export.tree.topLevelItem(0))
     export.lines.item(0, 0).setCheckState(Qt.Checked)
+    export.lines.cellWidget(1, 9).setValue(0.0)             # the second line later
     export.run_transfer()                                   # creates sales tranche 1 of S-001
     saved = Database(db).load()
     sale = next(t for t in saved.tranches.rows if t["Contract number"] == "S-001" and t["Preliminary"] == "no")
@@ -174,7 +175,7 @@ def test_tranche_certificates_and_add(window):
     row = next(r for r in tab.sheet.rows if r is not None and r["Contract number"] == "S-001"
                and r["Tranche number"] == sale["Tranche number"])
     tab.open_editor(row, False)
-    assert tab.certs.rowCount() == 1 and tab.add_certs_btn.isEnabled()
+    assert tab.certs.rowCount() == 2 and tab.add_certs_btn.isEnabled()
     tab.add_certificates()
     assert win.tabs.currentWidget() is export
     assert export.target.currentData() == "S-001" and export.target_tranche.currentData() == sale["Tranche number"]
@@ -194,7 +195,7 @@ def test_tranche_certificates_and_add(window):
     row = next(r for r in tab.sheet.rows if r["Contract number"] == "S-001"
                and r["Tranche number"] == sale["Tranche number"])
     tab.open_editor(row, False)
-    assert tab.certs.rowCount() == 2
+    assert tab.certs.rowCount() == 4
     win.certificates_tab.filter_bar.search.setText("nothing matches this")
     tab.certs.cellDoubleClicked.emit(0, 0)
     certs = win.certificates_tab
@@ -341,12 +342,12 @@ def test_delete_issued_pos_and_tranche_keeps_links_consistent(window, monkeypatc
     assert warnings and "already transferred" in warnings[0]
 
     # deleting the issued line returns the volume and drops the links
-    certs._delete([next(r for r in state.db.pos.rows if r["PoS_Number"] == "CZ20261201")])
+    certs._delete([r for r in state.db.pos.rows if r["PoS_Number"] == "CZ20261201"])   # data reloaded
     saved = Database(db).load()
     assert not any(r["PoS_Number"] == "CZ20261201" for r in saved.pos.rows)
     assert not any(r.get("Following PoS") for r in saved.pos.rows if r["PoS_Number"] == source["PoS_Number"])
     sale = next(t for t in saved.tranches.rows if t["Contract number"] == "S-001" and t["Preliminary"] == "no")
-    assert not sale.get("Source") and len(issued) == 1
+    assert not sale.get("Source") and len(issued) == 2
 
     # deleting the sales tranche removes the reference from the purchase tranche
     tranches = win.tranches_tab
@@ -421,3 +422,26 @@ def test_tables_scroll_by_pixels(window):
     for view in views:
         assert view.verticalScrollMode() == QAbstractItemView.ScrollPerPixel
         assert view.horizontalScrollMode() == QAbstractItemView.ScrollPerPixel
+
+
+def test_export_checks_whole_pos(window):
+    from PySide6.QtCore import Qt
+    win, db, _ = window
+    tab = win.export_tab
+    tab.month.setDate(QDate(2026, 11, 1))
+    tab.tree.setCurrentItem(tab.tree.topLevelItem(0))
+    assert tab.lines.rowCount() == 2
+    tab.lines.item(0, 0).setCheckState(Qt.Checked)             # one line checks the whole PoS
+    assert all(tab.lines.item(r, 0).checkState() == Qt.Checked for r in range(2))
+    tab.lines.cellWidget(1, 9).setValue(0.0)                   # nothing from the second line
+    assert [s.hhv for s in tab.selections()][1] == 0.0
+    tab.issue_date.setDate(QDate(2026, 12, 3))
+    tab.run_transfer()
+    issued = [r for r in Database(db).load().pos.rows if r["PoS_Number"] == "CZ20261201"]
+    assert [r["Quantity HHV"] for r in issued][1] == 0
+    # the second line still has volume: the PoS stays in the list with both lines
+    tab.tree.setCurrentItem(tab.tree.topLevelItem(0))
+    assert tab.lines.rowCount() == 2
+    assert not tab.lines.cellWidget(0, 9).isEnabled()
+    tab.lines.item(0, 0).setCheckState(Qt.Unchecked)
+    assert tab.lines.item(1, 0).checkState() == Qt.Unchecked

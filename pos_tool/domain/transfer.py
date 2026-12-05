@@ -274,8 +274,9 @@ class _Sides:
 
 def _check_request(db: Database, settings: Settings, selections: list[Selection], target_contract_number,
                    target_tranche: dict | None) -> tuple[dict, list[Selection], list[str]]:
-    selections = [s for s in selections if s.hhv and s.hhv > EPS]
-    if not selections:
+    for sel in selections:
+        sel.hhv = max(sel.hhv or 0.0, 0.0)
+    if sum(s.hhv for s in selections) <= EPS:
         raise TransferError("No certificate volume selected.")
     target = register.find_contract(db, target_contract_number)
     if target is None:
@@ -299,7 +300,27 @@ def _check_request(db: Database, settings: Settings, selections: list[Selection]
         if sel.hhv > remaining + 1e-9:
             raise TransferError(
                 f"{line_ref(sel.line)}: requested {fmt_number(sel.hhv)} MWh, available {fmt_number(remaining)} MWh.")
-    return target, selections, warnings
+    return target, whole_pos(index, selections), warnings
+
+
+def whole_pos(index: TransferIndex, selections: list[Selection]) -> list[Selection]:
+    """A PoS is always transferred with all its lines: lines that were not selected are added with
+    volume 0. Lines of each PoS are ordered by line number."""
+    def same_pos(a: dict, b: dict) -> bool:
+        return all(norm_key(a.get(col)) == norm_key(b.get(col)) for col in (P.CONTRACT, P.TRANCHE))
+
+    groups: dict[str, list[Selection]] = {}
+    for sel in selections:
+        groups.setdefault(norm_key(sel.line.get(P.NUMBER)), []).append(sel)
+    out: list[Selection] = []
+    for key, group in groups.items():
+        chosen = [sel.line for sel in group]
+        for line in index.by_number.get(key, []):
+            if same_pos(line, group[0].line) and all(line is not c for c in chosen):
+                group.append(Selection(line, 0.0))
+        group.sort(key=lambda sel: to_float(sel.line.get(P.LINE)) or 0.0)
+        out += group
+    return out
 
 
 def _sides(db: Database, settings: Settings, parties: CounterpartyList, ask: Ask | None,
