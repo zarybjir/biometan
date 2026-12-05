@@ -224,10 +224,11 @@ class FilterProxy(QSortFilterProxyModel):
 class FrameModel(QAbstractTableModel):
     """Read-only pandas DataFrame model."""
 
-    def __init__(self, frame=None, formats: dict | None = None):
+    def __init__(self, frame=None, formats: dict | None = None, blank_zero: bool = False):
         super().__init__()
         self.frame = frame                # pandas.DataFrame or None (pandas is loaded on first use)
         self.formats = formats or {}
+        self.blank_zero = blank_zero      # 0 shown as an empty cell (sparse tables)
 
     def set_frame(self, frame) -> None:
         self.beginResetModel()
@@ -262,11 +263,13 @@ class FrameModel(QAbstractTableModel):
             if value is None or (isinstance(value, float) and math.isnan(value)) or str(value) == "NaT":
                 return ""
             if isinstance(value, float):
+                if self.blank_zero and value == 0:
+                    return ""
                 return fmt_number(value, self.formats.get(column, 2))
             return str(value)
         if role == Qt.TextAlignmentRole and isinstance(value, (int, float)) and not isinstance(value, bool):
             return int(Qt.AlignRight | Qt.AlignVCenter)
-        if role == Qt.FontRole and str(self.frame.iat[index.row(), 0]) == "Total":
+        if role == Qt.FontRole and str(self.frame.iat[index.row(), 0]).startswith("Total"):
             font = QFont()
             font.setBold(True)
             return font

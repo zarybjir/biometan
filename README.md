@@ -33,7 +33,7 @@ celé: s chybným vzorem čísla PoS se neuloží nic.
 | Certificates | List `PoS` 1:1 se zaškrtávacími poli, filtr, řazení, editace v panelu vpravo (Save / Refresh / Delete), vytvoření tranše z označených řádků (**Create tranche**), generování certifikátu, kontrola proti counterparty listu. |
 | Tranches | List `Tranches` 1:1, editace, přidání, filtr, přepočet ceny ze smlouvy, otevření faktury. |
 | Contracts | List `Contracts` 1:1, editace, přidání; vpravo seznam všech tranší smlouvy (skutečné i předběžné, dvojklik otevře tranši) a plán dodávek (měsíc, objem, CI) → předběžné tranše, tlačítko „Update plan“. |
-| Overview | Objemy in/out, fakturace, počty PoS, tranší a smluv za rok nebo vlastní období; volitelně s předběžnými tranšemi. |
+| Overview | Objemy in/out, fakturace, počty PoS, tranší a smluv za rok nebo vlastní období; volitelně s předběžnými tranšemi. Tabulka po měsících a tabulka „By contract“: smlouvy v řádcích, měsíce ve sloupcích (podle měsíce dodávky tranše), přepínač In/Out/All a objem [MWh] / hodnota [EUR], součty (u All zvlášť in a out). |
 | Prediction | Dodávky a peníze in/out po měsících z tranší, celkem nebo po smlouvách. |
 | Settings | Kategorie vlevo: Database, Certificates, Own entities, Counterparty list, Prices and volumes (zaokrouhlení CI, slideru a ceny, koeficient HHV/LHV), Application (vzhled, rozvržení, diagnostika). |
 

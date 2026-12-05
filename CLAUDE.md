@@ -34,7 +34,8 @@ Zadání a popis karet: `README.md`.
 - `pos_tool/domain/transfer.py` – export (převod certifikátů), nepřevedené objemy, číslování PoS.
   `transfer()` má tři kroky: `_check_request` + `_sides` (entita, vzor čísla, strany) → `_previews`
   (odchozí řádky a dotazy na chybějící údaje) → `_issue` (čísla PoS, tranše, nové řádky).
-- `pos_tool/domain/analytics.py` – Overview a Prediction (pandas).
+- `pos_tool/domain/analytics.py` – Overview a Prediction (pandas); `deliveries_by_contract` = smlouvy ×
+  měsíce (In/Out/All, objem nebo hodnota, řádky Total / Total in + Total out).
 - `pos_tool/domain/counterparties.py` – counterparty list (adresy, čísla certifikátů) a kontroly.
 - `pos_tool/certificate.py` – vyplnění šablony PoS přímo v XML (zip).
 - `pos_tool/ui/` – okno a karty, jedna karta = jeden modul (`tab_certificates.py`, `tab_tranches.py`,

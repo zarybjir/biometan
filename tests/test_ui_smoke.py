@@ -291,6 +291,7 @@ def test_analytics_computed_when_shown(window):
     win.tabs.setCurrentWidget(win.overview_tab)
     QApplication.processEvents()
     assert win.overview_tab.model.rowCount() > 0 and "pandas" in sys.modules
+    assert win.overview_tab.contract_model.rowCount() > 0
     win.tabs.setCurrentWidget(win.prediction_tab)
     QApplication.processEvents()
     assert win.prediction_tab.model.rowCount() > 0

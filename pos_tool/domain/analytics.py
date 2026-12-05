@@ -98,6 +98,46 @@ def overview(db: Database, start: datetime, end: datetime, include_preliminary: 
     return Overview(metrics, monthly.reset_index())
 
 
+DIRECTION_LABELS = {"in": "In", "out": "Out", "unknown": "?"}
+
+
+def deliveries_by_contract(db: Database, start: datetime, end: datetime, direction: str = "all",
+                           include_preliminary: bool = False, measure: str = "volume") -> pd.DataFrame:
+    """Contracts in rows, months (by delivery month of the tranches) in columns, ``measure`` = "volume"
+    [MWh] or "value" [EUR]. ``direction``: "in", "out" or "all". Last column Total; total rows at the
+    end (Total, or Total in / Total out for all directions)."""
+    frame = _in_range(_tranche_frame(db, _contracts(db)), start, end)
+    if not include_preliminary:
+        frame = frame[~frame["preliminary"]]
+    if direction in ("in", "out"):
+        frame = frame[frame["direction"] == direction]
+    months = _months(start, end)
+    labels = [m.strftime("%m/%Y") for m in months]
+    keys = ["Contract", "Counterparty", "Direction"]
+    frame = frame.assign(Contract=frame["contract"].map(lambda v: "" if v is None else str(v)),
+                         Counterparty=frame["counterparty"].map(lambda v: "" if v is None else str(v)),
+                         Direction=frame["direction"].map(lambda v: DIRECTION_LABELS.get(v, v)),
+                         Month=frame["month"].map(lambda m: m.strftime("%m/%Y")))
+    table = frame.pivot_table(index=keys, columns="Month", values=measure, aggfunc="sum", fill_value=0.0)
+    table = table.reindex(columns=labels, fill_value=0.0).astype(float)
+    table["Total"] = table.sum(axis=1)
+    table = table.reset_index()
+    order = {"In": 0, "Out": 1}
+    table = table.sort_values(["Direction", "Contract"], key=lambda s: s.map(lambda v: order.get(v, 2))
+                              if s.name == "Direction" else s.str.casefold()).reset_index(drop=True)
+    numbers = labels + ["Total"]
+    totals = []
+    groups = [("In", "Total in"), ("Out", "Total out")] if direction == "all" else [(None, "Total")]
+    for value, label in groups:
+        part = table if value is None else table[table["Direction"] == value]
+        totals.append({"Contract": label, "Counterparty": "", "Direction": "",
+                       **{c: float(part[c].sum()) for c in numbers}})
+    table = pd.concat([table, pd.DataFrame(totals, columns=keys + numbers)], ignore_index=True)
+    if direction != "all":
+        table = table.drop(columns="Direction")
+    return table
+
+
 def prediction(db: Database, start: datetime, end: datetime, per_contract: bool = False,
                include_real: bool = True) -> pd.DataFrame:
     """Planned deliveries per month (preliminary and optionally real tranches)."""

@@ -1002,3 +1002,15 @@ def test_recalculate_tranche_after_manual_edit(db, settings, incoming):
     assert old == pytest.approx(1000) and new == pytest.approx(900)
     assert incoming.tranche[T.QUANTITY] == pytest.approx(900)
     assert incoming.tranche[T.VALUE] == pytest.approx(round(900 * incoming.tranche[T.UNIT_PRICE], 2))
+
+
+def test_deliveries_by_contract(db):
+    pytest.importorskip("pandas")
+    table = analytics.deliveries_by_contract(db, datetime(2026, 10, 1), datetime(2026, 12, 1), "all", True)
+    assert list(table.columns) == ["Contract", "Counterparty", "Direction", "10/2026", "11/2026", "12/2026", "Total"]
+    assert list(table["Contract"]) == ["B-001", "S-001", "Total in", "Total out"]
+    assert table.loc[1, "12/2026"] == 500 and table.loc[3, "Total"] == 1000
+    real = analytics.deliveries_by_contract(db, datetime(2026, 10, 1), datetime(2026, 12, 1), "out")
+    assert list(real["Contract"]) == ["Total"] and "Direction" not in real.columns      # preliminary only
+    value = analytics.deliveries_by_contract(db, datetime(2026, 11, 1), datetime(2026, 11, 1), "in", measure="value")
+    assert value.loc[0, "11/2026"] == pytest.approx(db.tranches.rows[0][T.VALUE])

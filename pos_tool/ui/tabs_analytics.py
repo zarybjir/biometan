@@ -3,10 +3,10 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import QDate
+from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QSpinBox, QTableView, QVBoxLayout,
-    QWidget,
+    QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QSpinBox, QSplitter, QTableView,
+    QVBoxLayout, QWidget,
 )
 
 from ..util import fmt_number
@@ -126,17 +126,55 @@ class OverviewTab(AnalyticsTab):
             self.values[name] = value
             grid.addWidget(frame, i // 6, i % 6)
         layout.addLayout(grid)
+        split = QSplitter(Qt.Vertical)
+        split.setChildrenCollapsible(False)
+        layout.addWidget(split, 1)
+
+        monthly_box = QWidget()
+        monthly_layout = QVBoxLayout(monthly_box)
+        monthly_layout.setContentsMargins(0, 0, 0, 0)
         title = QLabel("By month (tranches by delivery month, PoS by Delivery_Month)")
         title.setObjectName("sectionTitle")
-        layout.addWidget(title)
+        monthly_layout.addWidget(title)
         self.model = FrameModel(formats={"PoS in": 0, "PoS out": 0})
         self.table = QTableView()
         self.table.setModel(self.model)
         setup_table(self.table)
-        layout.addWidget(self.table, 1)
+        monthly_layout.addWidget(self.table, 1)
+        split.addWidget(monthly_box)
+
+        # deliveries per contract: contracts in rows, months in columns
+        contract_box = QWidget()
+        contract_layout = QVBoxLayout(contract_box)
+        contract_layout.setContentsMargins(0, 0, 0, 0)
+        head = QHBoxLayout()
+        title = QLabel("By contract (tranches by delivery month)")
+        title.setObjectName("sectionTitle")
+        head.addWidget(title)
+        head.addStretch(1)
+        head.addWidget(QLabel("Direction:"))
+        self.direction = QComboBox()
+        for text, key in (("All", "all"), ("In", "in"), ("Out", "out")):
+            self.direction.addItem(text, key)
+        head.addWidget(self.direction)
+        head.addWidget(QLabel("Show:"))
+        self.measure = QComboBox()
+        self.measure.addItem("Volume [MWh]", "volume")
+        self.measure.addItem("Value [EUR]", "value")
+        head.addWidget(self.measure)
+        contract_layout.addLayout(head)
+        self.contract_model = FrameModel(blank_zero=True)
+        self.contract_table = QTableView()
+        self.contract_table.setModel(self.contract_model)
+        style_table(self.contract_table)
+        self.contract_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeToContents)
+        contract_layout.addWidget(self.contract_table, 1)
+        split.addWidget(contract_box)
 
         self.range.connect_changed(self.refresh)
         self.preliminary.toggled.connect(self.refresh)
+        self.direction.currentIndexChanged.connect(self.refresh)
+        self.measure.currentIndexChanged.connect(self.refresh)
 
     def compute(self) -> None:
         from ..domain import analytics
@@ -145,9 +183,16 @@ class OverviewTab(AnalyticsTab):
             for value in self.values.values():
                 value.setText("-")
             self.model.set_frame(None)
+            self.contract_model.set_frame(None)
             return
         start, end = self.range.range()
         result = analytics.overview(db, start, end, self.preliminary.isChecked())
+        measure = self.measure.currentData()
+        by_contract = analytics.deliveries_by_contract(db, start, end, self.direction.currentData(),
+                                                       self.preliminary.isChecked(), measure)
+        decimals = 3 if measure == "volume" else 2
+        self.contract_model.formats = {c: decimals for c in by_contract.columns}
+        self.contract_model.set_frame(by_contract)
         for name, label in self.values.items():
             number = result.metrics.get(name, 0)
             decimals = 0 if not name.endswith("]") else (2 if "EUR" in name else 3)
