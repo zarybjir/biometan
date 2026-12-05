@@ -100,7 +100,7 @@ def run(settings: Settings, progress: Callable[[str], None] | None = None) -> st
 
         methods = ["sql", "excel"] if sys.platform.startswith("win") else []
         if source.suffix.lower() != ".xlsb":
-            methods.append("openpyxl")
+            methods = ["xml"] + methods + ["openpyxl"]
         for method in methods:
             copy = folder / f"{method}{source.suffix}"
             shutil.copy2(source, copy)

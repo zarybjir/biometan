@@ -1,5 +1,6 @@
 from datetime import datetime
 from pathlib import Path
+import re
 import zipfile
 
 import openpyxl
@@ -665,3 +666,164 @@ def test_counterparty_list_from_xlsx(tmp_path):
                                                  "certificate": "Cert", "valid_to": "Valid"}})
     party = parties.find("alp")
     assert party is not None and party.certificate == "EU-ISCC-1" and party.address == "Street 1"
+
+
+# ---------------------------------------------------------------- XML writer (.xlsx)
+def _styled_copy(db_path, tmp_path):
+    """The fixture with styles, an auto filter, a date format, an extra sheet and a calc chain."""
+    from openpyxl.styles import Font, PatternFill
+    wb = openpyxl.load_workbook(db_path)
+    ws = wb["PoS"]
+    for col in range(1, ws.max_column + 1):
+        ws.cell(row=2, column=col).fill = PatternFill("solid", fgColor="FFFF00")
+        ws.cell(row=3, column=col).fill = PatternFill("solid", fgColor="FFFF00")
+    ws.auto_filter.ref = f"A1:{openpyxl.utils.get_column_letter(ws.max_column)}3"
+    wb["Tranches"]["A1"].font = Font(bold=True)
+    wb.create_sheet("Notes")["B2"] = "keep me"
+    path = tmp_path / "styled.xlsx"
+    wb.save(path)
+    return path
+
+
+def test_xml_writer_used_and_keeps_workbook(db_path, settings, parties, tmp_path):
+    path = _styled_copy(db_path, tmp_path)
+    before = {i.filename: zipfile.ZipFile(path).read(i.filename) for i in zipfile.ZipFile(path).infolist()}
+    db = Database(path).load()
+    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+    transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
+                      selections=[transfer.Selection(incoming.lines[0], 300.0)],
+                      target_contract_number="S-001", issue_date=datetime(2026, 12, 3), decide=lambda *_: True)
+    db.save()
+    assert db.save_method == "xml" and not db.save_note
+    after = zipfile.ZipFile(path)
+    # untouched parts are byte-identical
+    for name in ("xl/styles.xml", "xl/worksheets/sheet4.xml", "xl/worksheets/sheet5.xml", "xl/sharedStrings.xml"):
+        if name in before:
+            assert after.read(name) == before[name], name
+    again = Database(path).load()
+    assert len(again.pos.rows) == 3 and len(again.tranches.rows) == len(db.tranches.rows)
+    new_line = again.pos.rows[-1]
+    assert new_line[P.HHV] == 300 and isinstance(new_line[P.ISSUANCE], datetime)
+    wb = openpyxl.load_workbook(path)
+    ws = wb["PoS"]
+    assert ws.cell(row=4, column=1).fill.fgColor.rgb.endswith("FFFF00")      # style of the row above
+    assert ws.auto_filter.ref.endswith("4")                                    # filter grows
+    assert wb["Notes"]["B2"].value == "keep me" and wb["Tranches"]["A1"].font.bold
+    tranches = wb["Tranches"]
+    last = tranches.max_row
+    assert str(tranches.cell(row=last, column=11).value).upper() == f"=J{last}*H{last}"
+    assert openpyxl.load_workbook(path, data_only=True)["Tranches"].cell(row=last, column=11).value \
+        == pytest.approx(again.tranches.rows[-1][T.QUANTITY] * again.tranches.rows[-1][T.UNIT_PRICE])
+
+
+def test_xml_writer_delete_rows_and_reload(db_path):
+    db = Database(db_path).load()
+    db.pos.rows.pop(0)
+    db.tranches.rows.pop(1)
+    db.save()
+    assert db.save_method == "xml"
+    again = Database(db_path).load()
+    assert len(again.pos.rows) == 1 and again.pos.rows[0][P.LINE] == 2
+    assert [t[T.ID] for t in again.tranches.rows] == [1, 3]
+    wb = openpyxl.load_workbook(db_path)
+    assert wb["PoS"].cell(row=3, column=1).value is None
+    # second save in the same session (positions refreshed after the first one)
+    again.pos.rows[0][P.FOLLOWING] = "X1"
+    again.save()
+    assert Database(db_path).load().pos.rows[0][P.FOLLOWING] == "X1"
+
+
+def test_xml_writer_falls_back_when_open_in_excel(db_path):
+    db = Database(db_path).load()
+    lock = db_path.with_name("~$" + db_path.name)
+    lock.write_text("x")
+    try:
+        db.pos.rows[0][P.FOLLOWING] = "Y"
+        db.save()
+        assert db.save_method == "openpyxl" and "open in Excel" in db.save_note
+    finally:
+        lock.unlink()
+
+
+def test_xml_writer_refuses_shared_formula_master(db_path, tmp_path):
+    from pos_tool import xmlwriter
+    # H2 (Quantity) holds a shared formula used by H3: rewriting only row 2 would break H3
+    src = zipfile.ZipFile(db_path)
+    sheet_name = "xl/worksheets/sheet2.xml"
+    data = src.read(sheet_name).decode()
+    data = re.sub(r'<c r="H2"([^>]*?)(?: t="n")?><v>[^<]*</v></c>', r'<c r="H2"\1><f t="shared" ref="H2:H3" si="5">1000+0*A2</f><v>1000</v></c>', data)
+    data = re.sub(r'<c r="H3"([^>]*?)(?: t="n")?><v>[^<]*</v></c>', r'<c r="H3"\1><f t="shared" si="5"/><v>500</v></c>', data)
+    assert 'si="5"' in data
+    out = tmp_path / "shared.xlsx"
+    with zipfile.ZipFile(out, "w") as dst:
+        for info in src.infolist():
+            dst.writestr(info.filename, data if info.filename == sheet_name else src.read(info.filename))
+    db = Database(out).load()
+    db.tranches.rows[0][T.SUPPLIER] = "Changed"
+    with pytest.raises(xmlwriter.XmlWriterError):
+        db._write_xml(["Tranches"], None)
+    # a shared formula in the Value column (filled down in Excel) does not block saving
+    data2 = src.read(sheet_name).decode()
+    data2 = re.sub(r'<c r="K2"([^>]*)><f>([^<]*)</f>', r'<c r="K2"\1><f t="shared" ref="K2:K4" si="0">\2</f>', data2)
+    data2 = re.sub(r'<c r="K3"([^>]*)><f>[^<]*</f>', r'<c r="K3"\1><f t="shared" si="0"/>', data2)
+    assert 'si="0"' in data2
+    out2 = tmp_path / "shared2.xlsx"
+    with zipfile.ZipFile(out2, "w") as dst:
+        for info in src.infolist():
+            dst.writestr(info.filename, data2 if info.filename == sheet_name else src.read(info.filename))
+    db2 = Database(out2).load()
+    db2.tranches.rows[0][T.QUANTITY] = 900.0
+    db2.save()
+    assert db2.save_method == "xml"
+    ws = openpyxl.load_workbook(out2)["Tranches"]
+    assert str(ws["K2"].value).upper() == "=J2*H2"
+
+
+def test_xml_writer_on_excel_style_sheet(db_path, settings, parties, tmp_path):
+    """Sheet XML the way Excel writes it: shared strings, spans, x14ac attributes, mc:Ignorable."""
+    src = zipfile.ZipFile(db_path)
+    name = "xl/worksheets/sheet3.xml"            # PoS
+    data = src.read(name).decode()
+    data = data.replace('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+                        '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+                        'xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" '
+                        'mc:Ignorable="x14ac" xmlns:x14ac="http://schemas.microsoft.com/office/spreadsheetml/2009/9/ac">')
+    assert 'mc:Ignorable' in data
+    data = re.sub(r'<row r="(\d+)"', r'<row r="\1" spans="1:60" x14ac:dyDescent="0.25"', data)
+    # first header cell as a shared string
+    strings = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+               '<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1" uniqueCount="1">'
+               '<si><t>PoS_Number</t></si></sst>')
+    data = data.replace('<c r="A1" t="inlineStr"><is><t>PoS_Number</t></is></c>', '<c r="A1" t="s"><v>0</v></c>')
+    assert '<c r="A1" t="s">' in data
+    out = tmp_path / "excel_like.xlsx"
+    names = src.namelist()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
+        for item in names:
+            content = src.read(item)
+            if item == name:
+                content = data.encode()
+            elif item == "[Content_Types].xml" and "sharedStrings" not in content.decode():
+                content = content.replace(b"</Types>", b'<Override PartName="/xl/sharedStrings.xml" '
+                                          b'ContentType="application/vnd.openxmlformats-officedocument.'
+                                          b'spreadsheetml.sharedStrings+xml"/></Types>')
+            elif item == "xl/_rels/workbook.xml.rels" and b"sharedStrings" not in content:
+                content = content.replace(b"</Relationships>", b'<Relationship Id="rIdSS" Type="http://schemas.'
+                                          b'openxmlformats.org/officeDocument/2006/relationships/sharedStrings" '
+                                          b'Target="sharedStrings.xml"/></Relationships>')
+            dst.writestr(item, content)
+        if "xl/sharedStrings.xml" not in names:
+            dst.writestr("xl/sharedStrings.xml", strings)
+    db = Database(out).load()
+    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+    transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
+                      selections=[transfer.Selection(incoming.lines[1], 50.0)],
+                      target_contract_number="S-001", issue_date=datetime(2026, 12, 3), decide=lambda *_: True)
+    db.save()
+    assert db.save_method == "xml"
+    xml = zipfile.ZipFile(out).read(name).decode()
+    assert xml.count("xmlns:x14ac") == 1 and 'x14ac:dyDescent' in xml and "<wrap" not in xml
+    wb = openpyxl.load_workbook(out)                      # parses cleanly
+    assert wb["PoS"]["A1"].value == "PoS_Number" and wb["PoS"].max_row == 4
+    assert Database(out).load().pos.rows[-1][P.HHV] == 50

@@ -107,7 +107,15 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
   zaškrtávací pole a rozbalovací seznamy. Volitelně se exportuje PDF (Excel nebo LibreOffice).
 - **Ukládání**: před každým uložením se databáze zálohuje (`_backup_pos_tool` vedle databáze nebo
   složka ze Settings). Pokud soubor mezitím změnil někdo jiný, uložení se odmítne a data se načtou znovu.
-- `.xlsx` / `.xlsm` se ukládá přímo, `.xlsb` přes Excel (balíček `xlwings`, pouze Windows). Je-li databáze
+- **`.xlsx` / `.xlsm` (doporučeno)**: změněné řádky se zapíšou přímo do XML listu v souboru, bez
+  Excelu (uložení exportu kolem 0,2 s). Ostatní části souboru (styly, ostatní listy, ověření dat,
+  makra) se zkopírují beze změny; nový řádek převezme formát řádku nad ním, rozsah automatického
+  filtru se prodlouží, `Value [EUR]` zůstává vzorec a Excel sešit při otevření přepočítá. Zapsané
+  řádky se po uložení načtou zpět a porovnají; při chybě se soubor vrátí ze zálohy a uloží se přes
+  Excel. Je-li databáze otevřená v Excelu (soubor `~$…`), zapisuje se do otevřeného sešitu přes Excel.
+  Převod: v Excelu „Uložit jako → Sešit Excelu (.xlsx)“ (s makry `.xlsm`) a v Settings vybrat nový
+  soubor. Tabulky („Formátovat jako tabulku“) zápis nerozšiřuje – listy mají být obyčejné rozsahy.
+- `.xlsb` se ukládá přes Excel (balíček `xlwings`, pouze Windows). Je-li databáze
   otevřená v Excelu, zapíše se do otevřeného sešitu a uloží. Po uložení se kontroluje, že se soubor změnil.
 - **Ukládání SQL dotazy** (Settings → Save method = `sql`; výchozí `auto` ukládá přes Excel, který zůstává skrytě spuštěný – uložení pod 1 s): databáze se otevře jako
   databáze přes ovladač Microsoft ACE OLEDB (součást Office) a zapíšou se jen změněné buňky

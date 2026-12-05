@@ -343,21 +343,24 @@ class Database:
     def writers(self, method: str = "auto") -> list[str]:
         """Writers to try, in order.
 
+        xml      - .xlsx/.xlsm: changed rows straight into the sheet XML (fast, no Excel)
         sql      - ACE OLEDB: only changed cells, Excel is not started (Windows + Office/ACE)
         excel    - xlwings: changed rows through Excel; used when the file is open in Excel
         openpyxl - rewrites the whole file; .xlsx/.xlsm only, works everywhere"""
         method = (os.environ.get("POS_TOOL_WRITER") or method or "auto").lower()
         if method != "auto":
             return [method]
-        if Database._sql_failed:           # do not try a failing driver again in this session
-            order = ["excel"]
-            return order if self.path.suffix.lower() == ".xlsb" else order + ["openpyxl"]
         xlsb = self.path.suffix.lower() == ".xlsb"
+        # .xlsx/.xlsm: the XML writer first (a fraction of a second, Excel not needed)
+        first = [] if xlsb else ["xml"]
         if not sys.platform.startswith("win"):
-            return [] if xlsb else ["openpyxl"]
-        # Excel first: with the hidden Excel already running a save takes under a second and keeps
+            return [] if xlsb else first + ["openpyxl"]
+        if Database._sql_failed:           # do not try a failing driver again in this session
+            order = first + ["excel"]
+            return order if xlsb else order + ["openpyxl"]
+        # Excel next: with the hidden Excel already running a save takes under a second and keeps
         # every workbook feature; the ACE driver (sql) did not accept cell addressing on real files
-        order = ["excel", "sql"]
+        order = first + ["excel", "sql"]
         return order if xlsb else order + ["openpyxl"]
 
     def changed_by_others(self) -> list[str]:
@@ -409,7 +412,9 @@ class Database:
         notes = []
         for index, writer in enumerate(writers):
             try:
-                if writer == "sql":
+                if writer == "xml":
+                    self._write_xml(changed, backup)
+                elif writer == "sql":
                     self._write_sql(changed, backup)
                 elif writer == "excel":
                     from . import excel_thread
@@ -452,6 +457,68 @@ class Database:
             except OSError:
                 pass
         return target
+
+    def _write_xml(self, names: list[str], backup: Path | None) -> None:
+        """Changed rows straight into the worksheet XML (.xlsx/.xlsm). Verified by reading back."""
+        from . import xmlwriter
+        if self.path.suffix.lower() not in (".xlsx", ".xlsm"):
+            raise StoreError("The XML writer works with .xlsx/.xlsm files only.")
+        if self.excel_has_it_open():
+            raise StoreError("The workbook is open in Excel, so the change is written through Excel.")
+        plans = []
+        for name in names:
+            sheet = self.sheets[name]
+            old = self.snapshot.get(name, [])
+            if len(sheet.row_numbers) != len(old):
+                raise StoreError(f"Row positions of sheet '{name}' are unknown.")
+            definition = sheet.definition
+            letters = {h: column_letter(i + 1) for i, h in enumerate(sheet.headers)}
+            formulas = {}
+            for i, header in enumerate(sheet.headers):
+                if header in definition.formulas:
+                    template = definition.formulas[header]
+                    for other, letter in letters.items():
+                        template = template.replace("{col:" + other + "}", letter)
+                    formulas[i] = template.lstrip("=")
+            plans.append(xmlwriter.SheetPlan(
+                sheet_name=sheet.file_name, header_row=sheet.header_row, width=len(sheet.headers),
+                writable=[i for i, h in enumerate(sheet.headers)
+                          if h not in definition.read_only and not h.startswith("_col")],
+                formulas=formulas, old_rows=dict(zip(sheet.row_numbers, old)),
+                new_rows=_fingerprint(sheet), old_end=max(sheet.data_end, sheet.header_row)))
+        written = xmlwriter.write(str(self.path), plans)
+        try:
+            self._verify_rows(names, written)
+        except Exception:
+            if backup is not None:
+                shutil.copy2(backup, self.path)     # undo, then let the next writer try
+            raise
+
+    def _verify_rows(self, names: list[str], written: dict[str, list[int]]) -> None:
+        """Read the file back and compare the rows that were written (data columns)."""
+        matrices = self._read_calamine(names)
+        if matrices is None:
+            self._verify(names)
+            return
+        for name in names:
+            sheet = self.sheets[name]
+            matrix = matrices[name]
+            skip = set(sheet.definition.formulas) | set(sheet.definition.read_only)
+            columns = [(i, h) for i, h in enumerate(sheet.headers) if h not in skip and not h.startswith("_col")]
+            first = sheet.header_row + 1
+            if len(matrix) < sheet.header_row or [_header_key(v) for v in matrix[sheet.header_row - 1][:3]] != \
+                    [_header_key(h) for h in sheet.headers[:3]]:
+                raise StoreError(f"Sheet '{name}': header row not found after saving.")
+            for number in written.get(sheet.file_name, []):
+                index = number - first
+                expected = sheet.rows[index] if 0 <= index < len(sheet.rows) else {}
+                raw = matrix[number - 1] if number - 1 < len(matrix) else []
+                for i, header in columns:
+                    kind = sheet.type_of(header)
+                    value = coerce(kind, raw[i] if i < len(raw) else None)
+                    if _comparable(value) != _comparable(coerce(kind, expected.get(header))):
+                        raise StoreError(f"Sheet '{name}', row {number}, column '{header}': "
+                                         f"expected {expected.get(header)!r}, found {value!r} after saving.")
 
     def _write_sql(self, names: list[str], backup: Path | None) -> None:
         """Changed cells only, through ACE OLEDB. Verified by reading the sheets back."""

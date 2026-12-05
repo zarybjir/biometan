@@ -77,9 +77,11 @@ class SettingsTab(QWidget):
         self.keep.setRange(0, 1000)
         self.keep.setMaximumWidth(120)
         self.save_method = QComboBox()
-        self.save_method.addItems(["auto", "sql", "excel", "openpyxl"])
+        self.save_method.addItems(["auto", "xml", "sql", "excel", "openpyxl"])
         self.save_method.setToolTip(
-            "auto: Excel (changed rows, hidden Excel kept running), SQL if Excel is not available.\n"
+            "auto: .xlsx/.xlsm directly in the file XML (Excel through Excel when the file is open there);\n"
+            "      .xlsb through Excel (changed rows, hidden Excel kept running), SQL if Excel is not available.\n"
+            "xml: changed rows straight into the .xlsx/.xlsm file, no Excel needed.\n"
             "sql: ACE OLEDB provider (part of Office).\nexcel: through Excel (xlwings).\n"
             "openpyxl: rewrites the whole file, .xlsx only.")
         f.addRow("Database (Biomethane Register):", self.database)
@@ -102,7 +104,8 @@ class SettingsTab(QWidget):
         f.addRow("Backups to keep:", self.keep)
         f.addRow("Save method:", self.save_method)
         hint = QLabel("Without a backup folder, backups go to '_backup_pos_tool' next to the database. "
-                      "Saving .xlsb needs Excel and xlwings; .xlsx/.xlsm is saved directly.")
+                      "Saving .xlsb needs Excel and xlwings; .xlsx/.xlsm is saved directly into the file "
+                      "(fastest, Excel not needed).")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         f.addRow("", hint)

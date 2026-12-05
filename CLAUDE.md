@@ -20,8 +20,8 @@ Zadání a popis karet: `README.md`.
 - `pos_tool/schema.py` – názvy sloupců 1:1 podle hlavičky v Excelu (včetně překlepů jako
   `Total emmissions`, `low ILUC risk ` s mezerou na konci), typy sloupců, povinné sloupce, vzorce.
 - `pos_tool/store.py` – načtení/uložení databáze. Čtení přes python-calamine (rychlé), záložně
-  pyxlsb/openpyxl. Zápis přes xlwings (Excel; vždy u `.xlsb`, u `.xlsx` na Windows s Excelem),
-  jinak openpyxl. Zálohy, kontrola změny souboru (mtime).
+  pyxlsb/openpyxl. Zápis `.xlsx/.xlsm` přímo do XML (`xmlwriter.py`), `.xlsb` přes xlwings (Excel),
+  záložně SQL/openpyxl. Zálohy, kontrola změn obsahu před uložením.
 - `pos_tool/domain/register.py` – smlouvy a tranše: cena podle CI, předběžné tranše, nahrazování.
 - `pos_tool/domain/transfer.py` – export (převod certifikátů), nepřevedené objemy, číslování PoS.
 - `pos_tool/domain/analytics.py` – Overview a Prediction (pandas).
@@ -45,7 +45,16 @@ Zadání a popis karet: `README.md`.
   `#` odkazů se berou jako plně převedené.
 - Entita (vzor čísla PoS) se hledá tolerantně (`transfer.resolve_entity_code`): kód nebo název,
   pořadí cílová smlouva → nákupní smlouva → `default_entity`.
-- Pořadí zapisovačů v `Database.writers()` (auto): `excel` → `sql` → `openpyxl`. Excel s běžícím skrytým
+- XML zapisovač (`xmlwriter.py`, `.xlsx/.xlsm`, výchozí): parsuje jen zapisované řádky (lxml v obalu
+  `<wrap>` s xmlns z kořene listu), ostatní řádky a části zipu zůstávají jako původní bajty. Hustý
+  zápis od řádku pod hlavičkou, styl nového řádku z řádku nad ním, texty jako inlineStr, data jako
+  sériová čísla, vzorcové sloupce si nechají `<f>` (nový řádek dostane vzorec, aktualizuje se `<v>`),
+  `fullCalcOnLoad`, `calcChain.xml` se odstraní, prodlužuje se `dimension`, `autoFilter` a
+  `_xlnm._FilterDatabase`. Přepsání předlohy sdíleného vzorce, kterou používají nepřepisované buňky,
+  → `XmlWriterError` a uloží se přes Excel. Ověření: `Database._verify_rows` (jen zapsané řádky).
+  Soubor otevřený v Excelu (`~$`) → zápis přes Excel.
+- Pořadí zapisovačů v `Database.writers()` (auto): `.xlsx/.xlsm` `xml` → `excel` → `sql` → `openpyxl`;
+  `.xlsb` `excel` → `sql`. Excel s běžícím skrytým
   oknem uloží změnu exportu za ~0,8 s (diagnostika u uživatele); ACE na reálném .xlsb nepřijal adresaci
   buněk (F1 neznámé) – viz `sqlwriter.probe`. SQL zapisovač (`sqlwriter.py`): jen změněné buňky,
   HDR=NO a adresace jedné buňky `[List$AV15:AV15]`, pozice z `Sheet.row_numbers`.
@@ -108,3 +117,5 @@ Zadání a popis karet: `README.md`.
 - Karta Import (načítání příchozích PoS z dokumentů) zatím není implementovaná.
 - Formát counterparty listu není známý; mapování sloupců je v Settings.
 - Zápis do `.xlsb` přes xlwings ani SQL přes ACE OLEDB nejsou otestované na reálném Windows/Office.
+- XML zápis je otestovaný na souborech z openpyxl a na upraveném XML ve stylu Excelu, ne na
+  skutečném sešitu uloženém Excelem.
