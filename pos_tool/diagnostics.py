@@ -113,6 +113,16 @@ def run(settings: Settings, progress: Callable[[str], None] | None = None) -> st
                 log(f"Save '{method}': OK in {elapsed:.2f} s ({what}); {_check(copy, db)}")
             except Exception as exc:
                 log(f"Save '{method}': FAILED - {_short(exc)}")
+                if method == "sql":
+                    try:
+                        from . import sqlwriter
+                        sheet = original.pos
+                        row = sheet.row_numbers[0] if sheet.row_numbers else 2
+                        log("  SQL driver probe (column names it reports):")
+                        for line in sqlwriter.probe(str(copy), sheet.file_name, row):
+                            log("    " + line)
+                    except Exception as probe_exc:
+                        log(f"  SQL probe failed - {_short(probe_exc)}")
 
         number = None
         for row in reversed(original.pos.rows):

@@ -45,7 +45,9 @@ Zadání a popis karet: `README.md`.
   `#` odkazů se berou jako plně převedené.
 - Entita (vzor čísla PoS) se hledá tolerantně (`transfer.resolve_entity_code`): kód nebo název,
   pořadí cílová smlouva → nákupní smlouva → `default_entity`.
-- Pořadí zapisovačů v `Database.writers()`: `sql` (ACE OLEDB, `sqlwriter.py`, jen změněné buňky,
+- Pořadí zapisovačů v `Database.writers()` (auto): `excel` → `sql` → `openpyxl`. Excel s běžícím skrytým
+  oknem uloží změnu exportu za ~0,8 s (diagnostika u uživatele); ACE na reálném .xlsb nepřijal adresaci
+  buněk (F1 neznámé) – viz `sqlwriter.probe`. SQL zapisovač: `sql` (ACE OLEDB, `sqlwriter.py`, jen změněné buňky,
   HDR=NO a adresace `[List$A{r}:X{r}]`, pozice z `Sheet.row_numbers`) → `excel` → `openpyxl`.
   SQL zápis se ověřuje zpětným čtením (`_verify`); při chybě se soubor obnoví ze zálohy a zkusí
   se další zapisovač. Testy SQL běží přes falešný ovladač `_fake_ace` v `tests/test_domain.py`.

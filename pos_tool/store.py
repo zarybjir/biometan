@@ -226,6 +226,7 @@ def recompute(sheet: Sheet) -> None:
 
 
 class Database:
+    _sql_failed = False     # SQL (ACE) saving failed once: 'auto' goes straight to Excel
     def __init__(self, path: str | os.PathLike):
         self.path = Path(clean_path(path))
         self.sheets: dict[str, Sheet] = {}
@@ -348,10 +349,15 @@ class Database:
         method = (os.environ.get("POS_TOOL_WRITER") or method or "auto").lower()
         if method != "auto":
             return [method]
+        if Database._sql_failed:           # do not try a failing driver again in this session
+            order = ["excel"]
+            return order if self.path.suffix.lower() == ".xlsb" else order + ["openpyxl"]
         xlsb = self.path.suffix.lower() == ".xlsb"
         if not sys.platform.startswith("win"):
             return [] if xlsb else ["openpyxl"]
-        order = ["excel", "sql"] if self.excel_has_it_open() else ["sql", "excel"]
+        # Excel first: with the hidden Excel already running a save takes under a second and keeps
+        # every workbook feature; the ACE driver (sql) did not accept cell addressing on real files
+        order = ["excel", "sql"]
         return order if xlsb else order + ["openpyxl"]
 
     def changed_by_others(self) -> list[str]:
@@ -414,6 +420,8 @@ class Database:
                 self.save_method = writer
                 break
             except Exception as exc:
+                if writer == "sql" and method == "auto":
+                    Database._sql_failed = True
                 if index == len(writers) - 1 or isinstance(exc, ConflictError):
                     raise
                 notes.append(f"{writer}: {exc}")

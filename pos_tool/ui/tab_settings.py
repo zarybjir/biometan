@@ -76,7 +76,7 @@ class SettingsTab(QWidget):
         self.save_method = QComboBox()
         self.save_method.addItems(["auto", "sql", "excel", "openpyxl"])
         self.save_method.setToolTip(
-            "auto: SQL (changed cells only, Excel not started); Excel when the database is open in Excel.\n"
+            "auto: Excel (changed rows, hidden Excel kept running), SQL if Excel is not available.\n"
             "sql: ACE OLEDB provider (part of Office).\nexcel: through Excel (xlwings).\n"
             "openpyxl: rewrites the whole file, .xlsx only.")
         f.addRow("Database (Biomethane Register):", self.database)

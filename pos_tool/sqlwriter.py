@@ -168,3 +168,45 @@ def _short(exc: Exception) -> str:
     if len(args) >= 3 and isinstance(args[2], tuple) and len(args[2]) >= 3 and args[2][2]:
         return str(args[2][2])
     return str(exc)
+
+
+def probe(path: str, table: str, row: int) -> list[str]:  # pragma: no cover - needs Windows + ACE
+    """How the driver names the columns of a one-cell / one-row range (diagnostics)."""
+    import win32com.client
+    out = []
+    suffix = path.lower().rsplit(".", 1)[-1]
+    kind = {"xlsb": "Excel 12.0", "xlsm": "Excel 12.0 Macro"}.get(suffix, "Excel 12.0 Xml")
+    variants = {
+        "double quotes": f'"{kind};HDR=NO;IMEX=0"',
+        "single quotes": f"'{kind};HDR=NO;IMEX=0'",
+        "no IMEX": f'"{kind};HDR=NO"',
+        "HDR=YES": f'"{kind};HDR=YES"',
+    }
+    ranges = [f"A{row}:A{row}", f"A{row}:C{row}", f"A1:C{row}"]
+    for provider in PROVIDERS:
+        for label, props in variants.items():
+            connection = win32com.client.Dispatch("ADODB.Connection")
+            try:
+                connection.Open(f"Provider={provider};Data Source={path};Extended Properties={props};")
+            except Exception as exc:
+                out.append(f"{provider} / {label}: cannot open - {_short(exc)}")
+                continue
+            try:
+                for rng in ranges:
+                    try:
+                        rs = win32com.client.Dispatch("ADODB.Recordset")
+                        rs.Open(f"SELECT * FROM [{table}${rng}]", connection)
+                        names = [rs.Fields.Item(i).Name for i in range(rs.Fields.Count)]
+                        count = 0
+                        while not rs.EOF and count < 3:
+                            count += 1
+                            rs.MoveNext()
+                        rs.Close()
+                        out.append(f"{provider} / {label} / [{rng}]: fields {names[:5]}, rows {count}")
+                    except Exception as exc:
+                        out.append(f"{provider} / {label} / [{rng}]: {_short(exc)}")
+            finally:
+                connection.Close()
+        if out and not all("cannot open" in line for line in out):
+            break
+    return out
