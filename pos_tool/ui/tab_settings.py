@@ -200,6 +200,10 @@ class SettingsTab(QWidget):
         self.settings_file = QLabel()
         self.settings_file.setObjectName("muted")
         g.addRow("Settings file:", self.settings_file)
+        diag = button("Run diagnostics", tooltip="Tests saving, certificate and PDF on a temporary copy "
+                                                 "of the database and shows a report with times")
+        diag.clicked.connect(self.run_diagnostics)
+        g.addRow("Self-test:", diag)
         layout.addWidget(general)
         layout.addStretch(1)
 
@@ -315,6 +319,10 @@ class SettingsTab(QWidget):
             self.cp_status.setText(f"Loaded {len(state.parties)} counterparties.")
         else:
             self.cp_status.setText("No counterparty list loaded.")
+
+    def run_diagnostics(self) -> None:
+        from .dialogs import DiagnosticsDialog
+        DiagnosticsDialog(self.state.settings, self).exec()
 
     def save(self, quiet: bool = False) -> bool:
         s = self.state.settings

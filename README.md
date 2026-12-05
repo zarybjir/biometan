@@ -73,6 +73,9 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
   Ovladač musí mít stejnou bitovou verzi jako Python (64bit). Když chybí, ve stavovém řádku je
   „fallback used“ a ukládá se přes Excel; doinstalovat jde „Microsoft Access Database Engine 2016
   Redistributable“ (x64).
+- **Diagnostika** (Settings → Run diagnostics): na dočasné kopii databáze vyzkouší uložení přes SQL,
+  Excel a openpyxl, certifikát a PDF a změří časy. Databáze se nemění. Zprávu jde zkopírovat
+  (Copy report) a uloží se i do `pos_tool_diagnostics.txt` vedle aplikace.
 - **Rychlost**: čtení přes `python-calamine` (cca 5× rychlejší než openpyxl). Ukládají se jen změněné
   listy a přes Excel jen změněné řádky. Bez Excelu (openpyxl) se `.xlsx` přepisuje celý, což je u velké
   databáze pomalé. Doba načtení a posledního uložení je ve stavovém řádku.

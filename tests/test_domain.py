@@ -473,3 +473,12 @@ def test_transfer_accepts_rounded_full_volume(db_path, settings, parties):
                                decide=lambda *_: True)
     assert result.new_rows[0][P.HHV] == pytest.approx(497.03)
     assert transfer.TransferIndex(db).remaining(line) == pytest.approx(0, abs=1e-9)
+
+
+def test_diagnostics_does_not_touch_database(db_path, settings):
+    from pos_tool import diagnostics
+    settings["database_path"] = str(db_path)
+    before = db_path.read_bytes()
+    report = diagnostics.run(settings)
+    assert "Save 'openpyxl': OK" in report and "data OK" in report and "Certificate (xlsx): OK" in report
+    assert db_path.read_bytes() == before

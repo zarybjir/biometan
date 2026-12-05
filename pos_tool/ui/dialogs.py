@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QDoubleValidator
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QScrollArea,
+    QApplication, QPlainTextEdit, QCheckBox, QComboBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QScrollArea,
     QVBoxLayout, QWidget,
 )
 
@@ -105,3 +105,57 @@ def asker(parent):
             return None
         return dialog.values(), dialog.remembered()
     return ask
+
+
+class DiagnosticsDialog(QDialog):
+    """Runs pos_tool.diagnostics and shows the report (copy / saved next to the logs)."""
+
+    def __init__(self, settings, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Diagnostics")
+        self.resize(820, 520)
+        self.settings = settings
+        layout = QVBoxLayout(self)
+        intro = QLabel("Tests saving (SQL, Excel), certificate and PDF on a temporary copy of the database. "
+                       "The database itself is not changed. This takes up to a minute.")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        self.text = QPlainTextEdit()
+        self.text.setReadOnly(True)
+        layout.addWidget(self.text, 1)
+        buttons = QHBoxLayout()
+        self.saved = QLabel()
+        self.saved.setObjectName("muted")
+        buttons.addWidget(self.saved, 1)
+        close = button("Close", variant="ghost")
+        close.clicked.connect(self.accept)
+        self.copy = button("Copy report")
+        self.copy.clicked.connect(lambda: QApplication.clipboard().setText(self.text.toPlainText()))
+        self.start = button("Run", primary=True)
+        self.start.clicked.connect(self.run)
+        for widget in (close, self.copy, self.start):
+            buttons.addWidget(widget)
+        layout.addLayout(buttons)
+
+    def _progress(self, line: str) -> None:
+        self.text.appendPlainText(line)
+        QApplication.processEvents()
+
+    def run(self) -> None:
+        from pathlib import Path
+
+        from .. import diagnostics
+        self.text.clear()
+        self.start.setEnabled(False)
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            report = diagnostics.run(self.settings, self._progress)
+        finally:
+            QApplication.restoreOverrideCursor()
+            self.start.setEnabled(True)
+        target = Path(__file__).resolve().parents[2] / "pos_tool_diagnostics.txt"
+        try:
+            target.write_text(report, encoding="utf-8")
+            self.saved.setText(f"Saved to {target}")
+        except OSError:
+            self.saved.setText("")
