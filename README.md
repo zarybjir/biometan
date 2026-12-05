@@ -64,8 +64,8 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
   `run_pos_tool.bat console` nechá konzoli otevřenou (hlášky při spouštění, hledání chyb).
 - **Tabulky**: nad každým sloupcem je filtr (`text` obsahuje, `!text` neobsahuje, `=text` rovná se,
   `>10`, `<=5`, `>1.11.2026` porovnání, `-` prázdné). Zaškrtávání oblasti: označit řádky (tažení,
-  Shift, Ctrl) a kliknout na zaškrtávací pole jednoho z nich nebo stisknout mezerník – nastaví se všem
-  označeným. Platí v Certificates/Tranches/Contracts i v tabulce řádků v Exportu.
+  Shift, Ctrl) a tlačítko „Check marked“ / „Uncheck marked“ (také pravé tlačítko myši, mezerník nebo
+  kliknutí na zaškrtávací pole jednoho z označených). „Uncheck all“ zruší všechna zaškrtnutí. Platí v Certificates/Tranches/Contracts i v tabulce řádků v Exportu.
 - **Otevření dokladu PoS** (Certificates → Open certificate): hledá v adresáři ze Settings
   („Certificate documents“) ve složkách `<rok>/<měsíc>` a `<měsíc>` (podle data vystavení a měsíce
   dodávky; názvy jako `11`, `2026-11`, `listopad`), pak v celé složce. Soubor musí mít v názvu číslo

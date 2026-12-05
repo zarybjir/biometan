@@ -256,6 +256,15 @@ class SheetTab(QWidget):
         for widget in (self.add_btn, self.edit_btn, self.delete_btn):
             self.toolbar.addWidget(widget)
         self.toolbar.addStretch(1)
+        if self.checkable:
+            self.check_marked_btn = button("Check marked", tooltip="Check all marked (selected) rows. "
+                                           "Mark rows by dragging or with Shift / Ctrl + click.")
+            self.uncheck_marked_btn = button("Uncheck marked", variant="ghost")
+            self.check_marked_btn.clicked.connect(lambda: self.check_marked(True))
+            self.uncheck_marked_btn.clicked.connect(lambda: self.check_marked(False))
+            self.uncheck_all_btn = button("Uncheck all", variant="ghost", tooltip="Remove all checks")
+            self.uncheck_all_btn.clicked.connect(
+                lambda: self.model.set_all_checked(list(self.model.checked_rows()), False))
         self.count_label = QLabel()
         self.count_label.setObjectName("muted")
         self.toolbar.addWidget(self.count_label)
@@ -263,6 +272,10 @@ class SheetTab(QWidget):
 
         self.filter_bar = FilterBar()
         layout.addWidget(self.filter_bar)
+        if self.checkable:
+            self.filter_bar.layout().addWidget(self.check_marked_btn)
+            self.filter_bar.layout().addWidget(self.uncheck_marked_btn)
+            self.filter_bar.layout().addWidget(self.uncheck_all_btn)
         self._filters_host = layout              # the column filter row is added once the table exists
 
         self.splitter = QSplitter(Qt.Horizontal)
@@ -285,6 +298,9 @@ class SheetTab(QWidget):
         self._filters_host.addWidget(self.column_filters)
         self.column_filters.changed.connect(self._column_filter)
         install_check_area(self.table, self.model, self.proxy)
+        if self.checkable:
+            self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+            self.table.customContextMenuRequested.connect(self._context_menu)
 
         self.side = QWidget()
         self.side.setObjectName("panel")
@@ -358,6 +374,22 @@ class SheetTab(QWidget):
         for widget in (self.add_btn, self.edit_btn, self.delete_btn):
             widget.setEnabled(sheet is not None)
         self._update_count()
+
+    def check_marked(self, checked: bool) -> None:
+        """Check / uncheck all marked (selected) rows."""
+        rows = self.selected_rows()
+        if rows:
+            self.model.set_all_checked(rows, checked)
+
+    def _context_menu(self, pos) -> None:
+        from PySide6.QtWidgets import QMenu
+        menu = QMenu(self)
+        count = len(self.selected_rows())
+        menu.addAction(f"Check marked ({count})", lambda: self.check_marked(True))
+        menu.addAction(f"Uncheck marked ({count})", lambda: self.check_marked(False))
+        menu.addSeparator()
+        menu.addAction("Uncheck all", lambda: self.model.set_all_checked(list(self.model.checked_rows()), False))
+        menu.exec(self.table.viewport().mapToGlobal(pos))
 
     def _column_filter(self, conditions: dict) -> None:
         self.proxy.set_column_filters(conditions)

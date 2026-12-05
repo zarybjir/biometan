@@ -84,15 +84,24 @@ class ExportTab(QWidget):
         self.line_filters = ColumnFilterRow(self.lines, skip={0, 9})
         self.line_filters.changed.connect(self.apply_line_filters)
         install_check_area_widget(self.lines)
+        self.lines.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.lines.customContextMenuRequested.connect(self._lines_menu)
         mid_layout.addWidget(self.line_filters)
         mid_layout.addWidget(self.lines, 1)
         sums = QHBoxLayout()
         self.all_btn = button("Select all")
-        self.none_btn = button("Clear")
+        self.none_btn = button("Uncheck all")
+        self.marked_btn = button("Check marked", tooltip="Check all marked (selected) rows. "
+                                 "Mark rows by dragging or with Shift / Ctrl + click.")
+        self.unmarked_btn = button("Uncheck marked", variant="ghost")
+        self.marked_btn.clicked.connect(lambda: self.check_marked(True))
+        self.unmarked_btn.clicked.connect(lambda: self.check_marked(False))
         self.sum_label = QLabel("Selected: 0 MWh")
         self.sum_label.setObjectName("sectionTitle")
         sums.addWidget(self.all_btn)
         sums.addWidget(self.none_btn)
+        sums.addWidget(self.marked_btn)
+        sums.addWidget(self.unmarked_btn)
         sums.addStretch(1)
         sums.addWidget(self.sum_label)
         mid_layout.addLayout(sums)
@@ -363,6 +372,21 @@ class ExportTab(QWidget):
         spin.setEnabled(checked)
         spin.setValue(spin.maximum() if checked else 0.0)
         self.update_sum()
+
+    def marked_rows(self) -> list[int]:
+        return sorted({i.row() for i in self.lines.selectedIndexes() if not self.lines.isRowHidden(i.row())})
+
+    def check_marked(self, checked: bool) -> None:
+        for row in self.marked_rows():
+            self.lines.item(row, 0).setCheckState(Qt.Checked if checked else Qt.Unchecked)
+
+    def _lines_menu(self, pos) -> None:
+        from PySide6.QtWidgets import QMenu
+        menu = QMenu(self)
+        count = len(self.marked_rows())
+        menu.addAction(f"Check marked ({count})", lambda: self.check_marked(True))
+        menu.addAction(f"Uncheck marked ({count})", lambda: self.check_marked(False))
+        menu.exec(self.lines.viewport().mapToGlobal(pos))
 
     def apply_line_filters(self, conditions: dict | None = None) -> None:
         hide_rows(self.lines, self.line_filters.conditions() if conditions is None else conditions)

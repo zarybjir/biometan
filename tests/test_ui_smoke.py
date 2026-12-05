@@ -188,3 +188,24 @@ def test_tranche_certificates_and_add(window):
     extended = next(t for t in again.tranches.rows if t["Contract number"] == "S-001"
                     and t["Tranche number"] == sale["Tranche number"])
     assert extended["Quantity HHV [MWh]"] > sale["Quantity HHV [MWh]"] and extended["Source"] == "B-001#1"
+
+
+def test_check_marked_buttons(window):
+    win, _, _ = window
+    tab = win.tabs.widget(2)
+    tab.table.selectAll()
+    tab.check_marked_btn.click()
+    assert len(tab.model.checked_rows()) == 2
+    tab.uncheck_marked_btn.click()
+    assert tab.model.checked_rows() == []
+    tab.check_marked_btn.click()
+    tab.table.clearSelection()
+    tab.uncheck_all_btn.click()
+    assert tab.model.checked_rows() == []
+    export = win.export_tab
+    export.month.setDate(QDate(2026, 11, 1))
+    export.load()
+    export.tree.setCurrentItem(export.tree.topLevelItem(0))
+    export.lines.selectAll()
+    export.marked_btn.click()
+    assert len(export.selections()) == 2
