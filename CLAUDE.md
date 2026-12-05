@@ -56,6 +56,11 @@ Zadání a popis karet: `README.md`.
 - Šablonu PoS **neotvírat přes openpyxl pro zápis** – zahodí zaškrtávací pole (form controls)
   a rozšířené validace dat. Upravuje se jen XML listu `PoS form` (+ ctrlProps/VML u nepropojených
   zaškrtávacích polí „Same as address…“) a nastavuje se `fullCalcOnLoad`.
+- Odkazy `Previous PoS` se porovnávají přes `norm_key` (`TransferIndex.by_ref`, `sources`). Koeficient
+  HHV/LHV se předává vždy ze `Settings.defaults` (`line_hhv(row, coefficient)`, žádná výchozí 1.1).
+- Vzor čísla PoS kontroluje jedna funkce `transfer.pattern_error` (Settings i export); čísla PoS se
+  při exportu spočítají před první změnou dat. Odpovědi „Remember“ vrací `TransferResult.remember`,
+  do Settings je zapíše `transfer.apply_remembered` až po úspěšném uložení.
 - Vazba odchozího řádku na příchozí: `Previous PoS = <PoS_Number>#<Line>`; příchozí řádek dostane
   číslo nového PoS do `Following PoS` (`;` oddělovač). Starší řádky s vyplněným `Following PoS` bez
   `#` odkazů se berou jako plně převedené.
@@ -96,7 +101,8 @@ Zadání a popis karet: `README.md`.
   PoS se nerozděluje: část řádků víceřádkového PoS se jen vynuluje (množství 0, `Sn` a CI beze změny);
   bez řádku s množstvím PoS zaniká celý.
   Změna množství řádků vydaného PoS: `transfer.set_line_quantities` (navýšení jen z volného
-  objemu zdrojového řádku, `available_for`).
+  objemu zdrojového řádku, `available_for`; nejdřív se ověří celé zadání – součet změn na zdrojový
+  řádek –, teprve pak se mění data).
   CI PoS = vážené `Sn` (`transfer.pos_ci`), CI tranše = CI PoS vážené objemem (`transfer.tranche_ci`).
 - Rozvržení: `ui/layout.py` (`capture`/`apply`/`reset`), uloží se jen tlačítkem v Settings
   (`settings["layout"]`), widgety se párují podle pořadí v okně.

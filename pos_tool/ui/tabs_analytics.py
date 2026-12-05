@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QSpinBox, QTableView, QVBoxLayout,
     QWidget,
@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
 from .models import FrameModel
 from .state import AppState
 from .theme import style_table
-from .widgets import button, card, month_edit, qdate_to_datetime
+from .widgets import card, month_edit, qdate_to_datetime
 
 
 class RangePicker(QWidget):

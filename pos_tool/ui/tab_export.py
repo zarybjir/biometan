@@ -1,8 +1,6 @@
 """Export: transfer certificates of incoming tranches to an outgoing contract."""
 from __future__ import annotations
 
-from datetime import datetime
-
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout,
@@ -10,8 +8,8 @@ from PySide6.QtWidgets import (
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
-from .. import certificate, schema
-from ..domain import register, transfer
+from .. import certificate
+from ..domain import missing, register, transfer
 from ..schema import C, P, T
 from ..util import fmt_month, fmt_number, norm_key, to_float, to_int, to_text
 from .state import AppState
@@ -35,6 +33,8 @@ class ExportTab(QWidget):
         super().__init__(parent)
         self.state = state
         self.tranches: list[transfer.IncomingTranche] = []
+        self.index: transfer.TransferIndex | None = None
+        self.pos_filter: str | None = None
         self.current: transfer.IncomingTranche | None = None
         self.line_rows: list[dict] = []
 
@@ -160,7 +160,7 @@ class ExportTab(QWidget):
 
     def load(self) -> None:
         keep = None
-        keep_pos = getattr(self, "pos_filter", None)
+        keep_pos = self.pos_filter
         if self.current is not None:
             keep = self._tranche_key(self.current)
         expanded = set()
@@ -178,9 +178,9 @@ class ExportTab(QWidget):
             self.show_lines()
             return
         month = qdate_to_datetime(self.month.date())
-        self.tranches = transfer.incoming_tranches(db, month, self.state.settings)
+        index = self.index = transfer.TransferIndex(db, self.state.settings.default("hhv_lhv_coefficient"))
+        self.tranches = transfer.incoming_tranches(db, month, self.state.settings, index)
         select = None
-        index = transfer.TransferIndex(db, self.state.settings.default("hhv_lhv_coefficient"))
         muted = self.palette().placeholderText()
         for i, t in enumerate(self.tranches):
             supplier = to_text(t.tranche.get(T.SUPPLIER)) or (t.contract or {}).get(C.COUNTERPARTY) or ""
@@ -198,11 +198,8 @@ class ExportTab(QWidget):
             if keep == self._tranche_key(t) and not keep_pos:
                 select = item
             # one child per PoS of the tranche
-            by_pos: dict[str, list[dict]] = {}
-            for line in t.lines:
-                by_pos.setdefault(norm_key(line.get(P.NUMBER)), []).append(line)
-            for key, lines in sorted(by_pos.items()):
-                total = sum(transfer.line_hhv(r) for r in lines)
+            for key, lines in sorted(transfer.by_pos_number(t.lines).items()):
+                total = sum(transfer.line_hhv(r, index.default_coefficient) for r in lines)
                 remaining = sum(index.remaining(r) for r in lines)
                 feedstocks = sorted({to_text(r.get(P.FEEDSTOCK)) or "" for r in lines} - {""})
                 child = QTreeWidgetItem([
@@ -307,10 +304,10 @@ class ExportTab(QWidget):
         if t is None:
             self.update_sum()
             return
-        index = transfer.TransferIndex(self.state.db, self.state.settings.default("hhv_lhv_coefficient"))
+        index = self.index
         lines = sorted(t.lines, key=lambda r: (norm_key(r.get(P.NUMBER)), to_int(r.get(P.LINE)) or 0))
         self.lines.blockSignals(True)
-        pos_filter = getattr(self, "pos_filter", None)
+        pos_filter = self.pos_filter
         for line in lines:
             if pos_filter and norm_key(line.get(P.NUMBER)) != pos_filter:
                 continue
@@ -330,7 +327,7 @@ class ExportTab(QWidget):
             self.lines.setItem(r, 4, QTableWidgetItem(to_text(line.get(P.DISPATCH_DATE)) or ""))
             self.lines.setItem(r, 5, num_item(line.get(P.CI), 2))
             self.lines.setItem(r, 6, num_item(line.get(P.LHV)))
-            self.lines.setItem(r, 7, num_item(transfer.line_hhv(line)))
+            self.lines.setItem(r, 7, num_item(transfer.line_hhv(line, index.default_coefficient)))
             self.lines.setItem(r, 8, num_item(available))
             spin = QDoubleSpinBox()
             spin.setButtonSymbols(QDoubleSpinBox.NoButtons)
@@ -440,9 +437,8 @@ class ExportTab(QWidget):
             text += f"\nEntity: {label}, PoS number pattern {pattern}"
         except transfer.TransferError as exc:
             text += f"\n{exc}"
-        known = [(to_float(s.line.get(P.CI)), s.hhv) for s in selected if to_float(s.line.get(P.CI)) is not None]
-        if known:
-            ci = sum(c * v for c, v in known) / sum(v for _, v in known)
+        ci = register.weighted_ci([(to_float(s.line.get(P.CI)), s.hhv) for s in selected], None)
+        if ci is not None:
             price = register.unit_price(contract, ci)
             volume = sum(s.hhv for s in selected)
             if price is not None:
@@ -506,7 +502,6 @@ class ExportTab(QWidget):
             return
         import time
         started = time.perf_counter()
-        settings_before = repr(self.state.settings.data)
         try:
             result = transfer.transfer(
                 self.state.db, self.state.settings, self.state.parties,
@@ -515,7 +510,7 @@ class ExportTab(QWidget):
                 ask=asker(self),
                 target_tranche=register.find_tranche(self.state.db, target, tranche_number)
                 if tranche_number else None)
-        except transfer.Cancelled:
+        except missing.Cancelled:
             self.state.discard()
             return
         except Exception as exc:
@@ -526,12 +521,12 @@ class ExportTab(QWidget):
         by_number = {}
         for row in result.new_rows:
             by_number.setdefault(row[P.NUMBER], []).append(row)
-        if repr(self.state.settings.data) != settings_before:   # values marked "Remember"
-            self.state.settings.save()
-            self.state.settings_changed.emit()
         prepared = time.perf_counter()
         if not self.state.save(self):
             return
+        if transfer.apply_remembered(self.state.settings, result):    # values marked "Remember"
+            self.state.settings.save()
+            self.state.settings_changed.emit()
         saved = time.perf_counter()
         lines = [f"PoS issued: {', '.join(result.pos_numbers)}",
                  f"Tranche {to_int(result.tranche.get(T.NUMBER))} of contract {target} ({result.tranche_action})."]

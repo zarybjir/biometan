@@ -64,7 +64,7 @@ LINE_FIELDS = [
 ]
 
 
-def line_questions(lines: list[dict], prefix: str = "") -> list[Question]:
+def line_questions(lines: list[dict]) -> list[Question]:
     """Questions for empty fields of PoS lines (header fields from the first line)."""
     questions = []
     if not lines:
@@ -72,24 +72,23 @@ def line_questions(lines: list[dict], prefix: str = "") -> list[Question]:
     first = lines[0]
     for column, label in HEADER_FIELDS:
         if is_blank(first.get(column)):
-            questions.append(Question(f"{prefix}{column}", label))
+            questions.append(Question(column, label))
     for column, label, kind in LINE_FIELDS:
         empty = [to_text(r.get(P.LINE)) or "?" for r in lines if is_blank(r.get(column))]
         if empty:
             note = "" if len(empty) == len(lines) == 1 else f"lines {', '.join(empty)}"
-            questions.append(Question(f"{prefix}{column}", label, kind, note=note))
+            questions.append(Question(column, label, kind, note=note))
     return questions
 
 
-def apply_line_answers(lines: list[dict], answers: dict[str, str], prefix: str = "") -> int:
+def apply_line_answers(lines: list[dict], answers: dict[str, str]) -> int:
     """Write answers into empty fields of the lines; returns the number of changed cells."""
     changed = 0
     header = {column for column, _ in HEADER_FIELDS}
     kinds = {column: kind for column, _, kind in LINE_FIELDS}
-    for key, value in answers.items():
-        if not key.startswith(prefix) or is_blank(value):
+    for column, value in answers.items():
+        if is_blank(value):
             continue
-        column = key[len(prefix):]
         if column not in header and column not in kinds:
             continue
         stored = to_float(value) if kinds.get(column) == NUMBER else value.strip()
@@ -102,19 +101,12 @@ def apply_line_answers(lines: list[dict], answers: dict[str, str], prefix: str =
     return changed
 
 
-def remember_party(settings: Settings, name: str, address: str | None = None,
-                   certificate: str | None = None) -> None:
-    """Store an address / certificate number for a counterparty in Settings."""
-    if not name:
-        return
-    info = dict(settings.get("counterparty_info") or {})
-    entry = dict(info.get(name) or {})
-    if address:
-        entry["address"] = address
-    if certificate:
-        entry["certificate"] = certificate
-    info[name] = entry
-    settings["counterparty_info"] = info
+def remember_party(settings: Settings, name: str, address: str | None = None) -> dict:
+    """counterparty_info with the address of a counterparty added (Settings are not changed)."""
+    info = {key: dict(value or {}) for key, value in (settings.get("counterparty_info") or {}).items()}
+    if name and address:
+        info.setdefault(name, {})["address"] = address
+    return info
 
 
 def remembered_party(settings: Settings, name) -> dict:

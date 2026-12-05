@@ -46,6 +46,16 @@ def unit_price(contract: dict | None, ci) -> float | None:
     return round(base + (ci_base - ci_value) * step, 2)
 
 
+def weighted_ci(pairs, digits: int | None = 2) -> float | None:
+    """Average of (CI, weight) pairs weighted by the weight; pairs without CI or weight are skipped."""
+    known = [(ci, w) for ci, w in pairs if ci is not None and w]
+    total = sum(w for _, w in known)
+    if not known or not total:
+        return None
+    value = sum(ci * w for ci, w in known) / total
+    return round(value, digits) if digits is not None else value
+
+
 def ci_out_of_range(contract: dict | None, ci) -> bool:
     value = to_float(ci)
     if not contract or value is None:
@@ -185,12 +195,7 @@ def add_to_tranche(contract: dict, tranche: dict, volume: float, ci: float | Non
     old_qty = to_float(tranche.get(T.QUANTITY)) or 0.0
     old_ci = to_float(tranche.get(T.CI))
     new_qty = round(old_qty + (volume or 0.0), 3)
-    if ci is None:
-        new_ci = old_ci
-    elif old_ci is None or old_qty <= 0:
-        new_ci = ci
-    else:
-        new_ci = round((old_ci * old_qty + ci * volume) / new_qty, 2)
+    new_ci = old_ci if ci is None else weighted_ci([(old_ci, max(old_qty, 0.0)), (ci, volume)])
     tranche[T.QUANTITY] = new_qty
     tranche[T.CI] = new_ci
     price = unit_price(contract, new_ci)

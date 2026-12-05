@@ -3,14 +3,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
     QMessageBox, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 
-from PySide6.QtCore import Signal
-
+from ..domain import transfer
 from ..util import clean_path
 from .state import AppState
 from .widgets import button
@@ -386,10 +385,10 @@ class SettingsTab(QWidget):
                 old_cfg = s["entities"].get(code, {})
                 entities[code] = {**old_cfg, "name": name.text().strip(),
                                   "pos_number_pattern": pattern.text().strip()}
-        bad = [c for c, cfg in entities.items() if "{seq" not in cfg["pos_number_pattern"]]
+        bad = [f"{code}: {transfer.pattern_error(cfg['pos_number_pattern'])}" for code, cfg in entities.items()
+               if transfer.pattern_error(cfg["pos_number_pattern"])]
         if bad:
-            QMessageBox.warning(self, "Settings", "The PoS number pattern must contain {seq}, e.g. "
-                                "CZ{yyyy}{mm}{seq:02d}. Check: " + ", ".join(bad))
+            QMessageBox.warning(self, "Settings", "\n".join(bad))
             return False
         s["entities"] = entities
         s["default_entity"] = self.default_entity.currentText().strip()

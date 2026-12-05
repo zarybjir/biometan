@@ -8,7 +8,7 @@ import pytest
 
 from pos_tool import certificate
 from pos_tool.config import Settings
-from pos_tool.domain import analytics, register, transfer
+from pos_tool.domain import analytics, missing, register, transfer
 from pos_tool.domain.counterparties import CounterpartyList, Party, check_pos_row
 from pos_tool.schema import P, T
 from pos_tool.store import ConflictError, Database
@@ -98,7 +98,7 @@ def test_transfer_creates_pos_and_tranche(db_path, settings, parties):
     assert out[0][P.RECIPIENT_ADDRESS] == "Teststrasse 5, 10115 Berlin"
     assert lines[0][P.FOLLOWING] == "CZ20261201"
 
-    index = transfer.TransferIndex(db)
+    index = transfer.TransferIndex(db, 1.1)
     assert index.remaining(lines[0]) == pytest.approx(300)
     assert index.remaining(lines[1]) == pytest.approx(0)
     with pytest.raises(transfer.TransferError):
@@ -137,7 +137,7 @@ def test_certificate_fill(db_path, settings, parties, tmp_path):
     incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
     result = transfer.transfer(
         db, settings, parties, source_tranche=incoming.tranche,
-        selections=[transfer.Selection(r, transfer.line_hhv(r)) for r in incoming.lines],
+        selections=[transfer.Selection(r, transfer.line_hhv(r, 1.1)) for r in incoming.lines],
         target_contract_number="S-001", issue_date=datetime(2026, 12, 3), decide=lambda *_: True)
     path, warnings = certificate.generate(result.new_rows, settings)
     assert path.exists()
@@ -349,8 +349,7 @@ def test_save_with_sql(db_path, monkeypatch):
     first = db.pos.rows[0]
     first[P.FOLLOWING] = "CZ20260399"
     db.save(method="sql")
-    assert db.save_method == "sql" and executed == [f"UPDATE [PoS$G2:G2] SET F1='CZ20260399'"] or \
-        (db.save_method == "sql" and len(executed) == 1 and executed[0].startswith("UPDATE [PoS$"))
+    assert db.save_method == "sql" and executed == ["UPDATE [PoS$AV2:AV2] SET F1='CZ20260399'"]
     # new and deleted rows
     executed.clear()
     new = dict(db.tranches.rows[0]); new[T.NUMBER] = 99
@@ -430,11 +429,13 @@ def test_transfer_asks_for_missing_information(db_path, settings):
     assert row[P.FEEDSTOCK] == "Manure" and row[P.RECIPIENT_ADDRESS] == "Somewhere 1"
     assert row[P.CERTIFICATE] is None and any("certificate number" in w for w in result.warnings)
     assert incoming.lines[0][P.FEEDSTOCK] is None                  # incoming line unchanged
+    assert not settings["entities"]["CEECZ"].get("pos_number_pattern")   # "Remember": only after saving
+    assert transfer.apply_remembered(settings, result)
     assert settings["entities"]["CEECZ"]["pos_number_pattern"] == "CZ{yyyy}{mm}{seq:02d}"
     assert settings["counterparty_info"][row[P.RECIPIENT]]["address"] == "Somewhere 1"
     # cancelling changes nothing
     before = len(db.pos.rows)
-    with pytest.raises(transfer.Cancelled):
+    with pytest.raises(missing.Cancelled):
         transfer.transfer(db, settings, CounterpartyList(), source_tranche=incoming.tranche,
                           selections=[transfer.Selection(incoming.lines[1], 10.0)],
                           target_contract_number="S-001", issue_date=datetime(2026, 12, 3),
@@ -452,7 +453,7 @@ def test_transfer_accepts_rounded_full_volume(db_path, settings, parties):
                                target_contract_number="S-001", issue_date=datetime(2026, 12, 3),
                                decide=lambda *_: True)
     assert result.new_rows[0][P.HHV] == pytest.approx(497.03)
-    assert transfer.TransferIndex(db).remaining(line) == pytest.approx(0, abs=1e-9)
+    assert transfer.TransferIndex(db, 1.1).remaining(line) == pytest.approx(0, abs=1e-9)
 
 
 def test_diagnostics_does_not_touch_database(db_path, settings):
@@ -556,7 +557,7 @@ def test_remove_certificates_from_sales_tranche(db_path, settings, parties):
     assert sale[T.QUANTITY] == pytest.approx(300) and sale[T.CI] == ci_before
     assert sale[T.VALUE] == pytest.approx(round(300 * sale[T.UNIT_PRICE], 2))
     assert lines[1][P.FOLLOWING] == "CZ20261201" and lines[0][P.FOLLOWING] == "CZ20261201"
-    index = transfer.TransferIndex(db)
+    index = transfer.TransferIndex(db, 1.1)
     assert index.remaining(lines[1]) == pytest.approx(200) and index.remaining(lines[0]) == pytest.approx(500)
     assert sale[T.SOURCE] == "B-001#1"
     # the last line with quantity: the PoS ends as a whole (the zero line goes too)
@@ -564,7 +565,7 @@ def test_remove_certificates_from_sales_tranche(db_path, settings, parties):
     assert removed.empty and removed.pos_numbers == ["CZ20261201"] and removed.removed == 2
     assert not lines[0][P.FOLLOWING] and not lines[1][P.FOLLOWING]
     assert not sale[T.SOURCE] and not incoming.tranche[T.DESTINATION]
-    assert transfer.TransferIndex(db).remaining(lines[0]) == pytest.approx(800)
+    assert transfer.TransferIndex(db, 1.1).remaining(lines[0]) == pytest.approx(800)
     # purchase tranche: whole PoS only, and not when transferred
     with pytest.raises(transfer.TransferError, match="cannot be split"):
         transfer.remove_from_tranche(db, settings, incoming.tranche, [lines[1]])
@@ -614,7 +615,7 @@ def test_change_line_quantities(db_path, settings, parties):
     assert out[0][P.HHV] == 250 and out[1][P.HHV] == 150 and out[0][P.SN] == sn
     assert out[0][P.LHV] == pytest.approx(250 / (out[0].get(P.COEFFICIENT) or 1.1), abs=1e-3)
     assert sale[T.QUANTITY] == pytest.approx(400)
-    index = transfer.TransferIndex(db)
+    index = transfer.TransferIndex(db, 1.1)
     assert index.remaining(lines[0]) == pytest.approx(550) and index.remaining(lines[1]) == pytest.approx(50)
     with pytest.raises(transfer.TransferError, match="free in the source"):
         transfer.set_line_quantities(db, settings, sale, [transfer.QuantityChange(out[1], 300.0)])
@@ -828,3 +829,54 @@ def test_preliminary_plan_updated_in_place(db_path):
     assert rows[1][T.NUMBER] == 2 and rows[1][T.INVOICE] == "INV-1"
     rows = register.save_preliminary_plan(db, "S-001", [register.PlanRow(datetime(2026, 12, 1), 600.0, None)])
     assert len(register.tranches_of(db, "S-001", preliminary=True)) == 1 and rows[0][T.ID] == ids[1]
+
+
+def test_previous_pos_refs_are_compared_loosely(db_path, settings, parties):
+    db = Database(db_path).load()
+    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+    result = transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
+                               selections=[transfer.Selection(incoming.lines[0], 300.0)],
+                               target_contract_number="S-001", issue_date=datetime(2026, 12, 3),
+                               decide=lambda *_: True)
+    result.new_rows[0][P.PREVIOUS] = " lv-test-001#1"
+    assert transfer.TransferIndex(db, 1.1).remaining(incoming.lines[0]) == pytest.approx(500)
+
+
+def test_quantities_checked_before_any_change(db_path, settings, parties):
+    db = Database(db_path).load()
+    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+    source = incoming.lines[0]                                         # 800 MWh
+    result = transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
+                               selections=[transfer.Selection(source, 700.0)],
+                               target_contract_number="S-001", issue_date=datetime(2026, 12, 3),
+                               decide=lambda *_: True)
+    first = result.new_rows[0]
+    second = transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
+                               selections=[transfer.Selection(source, 100.0)],
+                               target_contract_number="S-001", issue_date=datetime(2026, 12, 3),
+                               target_tranche=result.tranche).new_rows[0]
+    # +50 on one line and -50 on the other line of the same source: allowed in any order
+    transfer.set_line_quantities(db, settings, result.tranche, [
+        transfer.QuantityChange(first, 750.0), transfer.QuantityChange(second, 50.0)])
+    assert first[P.HHV] == 750 and second[P.HHV] == 50
+    # too much: nothing changes
+    with pytest.raises(transfer.TransferError, match="free"):
+        transfer.set_line_quantities(db, settings, result.tranche, [
+            transfer.QuantityChange(second, 40.0), transfer.QuantityChange(first, 900.0)])
+    assert first[P.HHV] == 750 and second[P.HHV] == 50
+
+
+def test_pos_number_pattern_checked_before_changes(db_path, settings, parties):
+    assert transfer.pattern_error("CZ{yyyy}{mm}{seq:02d}") is None
+    assert "must contain" in transfer.pattern_error("CZ{yyyy}")
+    assert "cannot be used" in transfer.pattern_error("CZ{YYYY}{seq}")
+    settings["entities"]["CEECZ"]["pos_number_pattern"] = "CZ{dd}{seq}"
+    db = Database(db_path).load()
+    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+    tranches = len(db.tranches.rows)
+    with pytest.raises(transfer.TransferError, match="cannot be used"):
+        transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
+                          selections=[transfer.Selection(incoming.lines[0], 10.0)],
+                          target_contract_number="S-001", issue_date=datetime(2026, 12, 3),
+                          decide=lambda *_: True)
+    assert len(db.tranches.rows) == tranches and not incoming.lines[0][P.FOLLOWING]

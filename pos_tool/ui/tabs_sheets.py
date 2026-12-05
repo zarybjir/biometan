@@ -4,7 +4,6 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 
@@ -160,7 +159,7 @@ class CertificatesTab(SheetTab):
         if not self.state.settings.get("output_dir"):
             QMessageBox.warning(self, "Generate certificate", "Set the output folder in Settings first.")
             return
-        numbers = OrderedDict((norm_key(r.get(P.NUMBER)), to_text(r.get(P.NUMBER))) for r in rows)
+        numbers = {norm_key(r.get(P.NUMBER)): to_text(r.get(P.NUMBER)) for r in rows}
         # ask for missing data first; answers are stored in the PoS lines
         ask, changed = asker(self), 0
         for key, number in numbers.items():
@@ -365,7 +364,7 @@ class TranchesTab(SheetTab):
                     item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 self.certs.setItem(r, c, item)
         self.certs.resizeColumnsToContents()
-        total = sum(to_float(line.get(P.HHV)) or 0.0 for line in lines)
+        total = sum(transfer.line_hhv(line, self.state.settings.default("hhv_lhv_coefficient")) for line in lines)
         numbers = len({norm_key(line.get(P.NUMBER)) for line in lines})
         self.certs_label.setText(f"{numbers} PoS, {len(lines)} lines, {fmt_number(total)} MWh")
         contract = register.find_contract(self.state.db, row.get(T.CONTRACT))
@@ -435,7 +434,7 @@ class TranchesTab(SheetTab):
             return
         contract = register.find_contract(self.state.db, self.current.get(T.CONTRACT))
         outgoing = register.direction(contract) == "out"
-        volume = sum(transfer.line_hhv(r) for r in lines)
+        volume = sum(transfer.line_hhv(r, self.state.settings.default("hhv_lhv_coefficient")) for r in lines)
         numbers = ", ".join(dict.fromkeys(to_text(r.get(P.NUMBER)) or "" for r in lines))
         what = ("A PoS is not split: a PoS with all lines selected is deleted, lines of a PoS with other "
                 "lines with quantity left stay with zero quantity (Sn and CI unchanged). The volume returns to the "
