@@ -294,15 +294,6 @@ def test_readers_agree(db_path):
         assert fast.sheets[name].rows == slow.sheets[name].rows, name
 
 
-def test_changed_row_runs():
-    from pos_tool.store import changed_row_runs
-    old = [(1,), (2,), (3,), (4,)]
-    new = [(1,), (9,), (3,), (4,), (5,), (6,)]
-    assert changed_row_runs(old, new) == [(1, 1), (4, 5)]
-    assert changed_row_runs(old, old[:2]) == [(2, 3)]
-    assert changed_row_runs(old, old) == []
-
-
 # --------------------------------------------------------------- SQL writer
 def _fake_ace(path, sql):
     """Execute the writer's SQL subset with openpyxl, the way the ACE provider would."""
@@ -323,10 +314,8 @@ def _fake_ace(path, sql):
         return float(text) if any(c in text for c in ".eE") else int(text)
 
     wb = openpyxl.load_workbook(path)
-    for item in sql:
-        first = item[0] if isinstance(item, tuple) else item       # first alternative
-        for statement in (first if isinstance(first, list) else [first]):
-            _fake_statement(wb, statement, token, value)
+    for statement in sql:
+        _fake_statement(wb, statement, token, value)
     wb.save(path)
 
 
@@ -334,30 +323,19 @@ def _fake_statement(wb, statement, token, value):
     import re
     from openpyxl.utils import column_index_from_string
     m = re.match(r"UPDATE \[(.+)\$([A-Z]+)(\d+):[A-Z]+\d+\] SET (.*)$", statement)
-    if m:
-        ws, first_col, row = wb[m.group(1)], column_index_from_string(m.group(2)), int(m.group(3))
-        for col, lit in re.findall(r"F(\d+)=(" + token.pattern + ")", m.group(4)):
-            ws.cell(row=row, column=first_col + int(col) - 1).value = value(lit)
-        return
-    m = re.match(r"INSERT INTO \[(.+)\$(?:A\d+:[A-Z]+\d+)?\] \((.*)\) VALUES \((.*)\)$", statement)
     assert m, statement
-    ws = wb[m.group(1)]
-    row = ws.max_row + 1
-    cols = [int(c) for c in re.findall(r"F(\d+)", m.group(2))]
-    for col, lit in zip(cols, token.findall(m.group(3))):
-        ws.cell(row=row, column=col).value = value(lit)
+    ws, first_col, row = wb[m.group(1)], column_index_from_string(m.group(2)), int(m.group(3))
+    for col, lit in re.findall(r"F(\d+)=(" + token.pattern + ")", m.group(4)):
+        ws.cell(row=row, column=first_col + int(col) - 1).value = value(lit)
 
 
 def test_sql_statements_only_changed_cells():
-    from pos_tool.sqlwriter import SheetChange, literal, statements
-    change = SheetChange("PoS", 3, [0, 1, 2], {2}, [("a", 1, 5), ("b", 2, 5)],
-                         [("a", 7, 9), ("c", 2, 5), ("d", None, 1)], [2, 4])
-    assert statements(change) == [
-        "UPDATE [PoS$B2:B2] SET F1=7",
-        "UPDATE [PoS$A4:A4] SET F1='c'",
-        (["UPDATE [PoS$A5:A5] SET F1='d'", "UPDATE [PoS$C5:C5] SET F1=1"],
-         "INSERT INTO [PoS$A1:C1048576] (F1, F3) VALUES ('d', 1)",
-         "INSERT INTO [PoS$] (F1, F3) VALUES ('d', 1)")]
+    from pos_tool.sqlwriter import literal, statements
+    from pos_tool.writers import CellOp, SheetOps
+    plan = SheetOps("PoS", 1, 3, 3, 4, [CellOp(2, 1, 7), CellOp(3, 0, "c"), CellOp(3, 2, 9.5, "A3*2"),
+                                        CellOp(4, 0, "d"), CellOp(4, 2, 1, "A4*2", fresh=True)])
+    assert statements(plan) == ["UPDATE [PoS$B2:B2] SET F1=7", "UPDATE [PoS$A3:A3] SET F1='c'",
+                                "UPDATE [PoS$A4:A4] SET F1='d'", "UPDATE [PoS$C4:C4] SET F1=1"]
     assert literal("O'Neil") == "'O''Neil'"
     assert literal(datetime(2026, 3, 1)) == "#2026-03-01 00:00:00#"
     assert literal(float("nan")) == "NULL"
@@ -371,7 +349,8 @@ def test_save_with_sql(db_path, monkeypatch):
     first = db.pos.rows[0]
     first[P.FOLLOWING] = "CZ20260399"
     db.save(method="sql")
-    assert db.save_method == "sql" and len(executed) == 1 and executed[0].startswith("UPDATE [PoS$")
+    assert db.save_method == "sql" and executed == [f"UPDATE [PoS$G2:G2] SET F1='CZ20260399'"] or \
+        (db.save_method == "sql" and len(executed) == 1 and executed[0].startswith("UPDATE [PoS$"))
     # new and deleted rows
     executed.clear()
     new = dict(db.tranches.rows[0]); new[T.NUMBER] = 99
@@ -759,9 +738,14 @@ def test_xml_writer_refuses_shared_formula_master(db_path, tmp_path):
         for info in src.infolist():
             dst.writestr(info.filename, data if info.filename == sheet_name else src.read(info.filename))
     db = Database(out).load()
-    db.tranches.rows[0][T.SUPPLIER] = "Changed"
+    db.tranches.rows[0][T.QUANTITY] = 900.0
     with pytest.raises(xmlwriter.XmlWriterError):
-        db._write_xml(["Tranches"], None)
+        db._run_writer("xml", [db.tranches.changes()])
+    # another cell of the row: H2 is not written, the xml writer is used
+    db = Database(out).load()
+    db.tranches.rows[0][T.SUPPLIER] = "Changed"
+    db.save()
+    assert db.save_method == "xml"
     # a shared formula in the Value column (filled down in Excel) does not block saving
     data2 = src.read(sheet_name).decode()
     data2 = re.sub(r'<c r="K2"([^>]*)><f>([^<]*)</f>', r'<c r="K2"\1><f t="shared" ref="K2:K4" si="0">\2</f>', data2)

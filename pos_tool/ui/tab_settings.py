@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 
 from PySide6.QtCore import Signal
 
-from ..store import clean_path
+from ..util import clean_path
 from .state import AppState
 from .widgets import button
 

@@ -8,6 +8,21 @@ from datetime import date, datetime, timedelta
 EXCEL_EPOCH = datetime(1899, 12, 30)
 
 
+def clean_path(path) -> str:
+    """Strip whitespace and quotes (Windows 'Copy as path' adds them)."""
+    return str(path).strip().strip('"').strip("'").strip()
+
+
+def yes_no(value) -> bool | None:
+    """yes/no, true/false, ano/ne, 1/0 -> True/False; anything else None."""
+    key = (to_text(value) or "").casefold()
+    if key in ("yes", "y", "true", "ano", "1"):
+        return True
+    if key in ("no", "n", "false", "ne", "0"):
+        return False
+    return None
+
+
 def is_blank(value) -> bool:
     if value is None:
         return True
@@ -18,23 +33,30 @@ def is_blank(value) -> bool:
     return False
 
 
+_DOT_THOUSANDS = re.compile(r"^[+-]?\d{1,3}(\.\d{3}){2,}$")
+
+
 def to_float(value) -> float | None:
+    """Number from a cell or text ("1 234,5", "1,234.5", "1.234,5"); None for text, NaN, infinity."""
     if is_blank(value):
         return None
-    if isinstance(value, bool):
+    if isinstance(value, (bool, int)):
         return float(value)
-    if isinstance(value, (int, float)):
-        return float(value)
-    text = str(value).strip().replace(" ", "").replace(" ", "")
-    # Accept both "1 234,5" and "1,234.5"
-    if "," in text and "." in text:
-        text = text.replace(",", "")
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    text = str(value).strip().replace(" ", "").replace("\u00a0", "").replace("\u202f", "")
+    if "," in text and "." in text:          # the last one is the decimal separator
+        thousands = "," if text.rfind(".") > text.rfind(",") else "."
+        text = text.replace(thousands, "").replace(",", ".")
+    elif _DOT_THOUSANDS.match(text):         # 1.234.567
+        text = text.replace(".", "")
     else:
         text = text.replace(",", ".")
     try:
-        return float(text)
+        number = float(text)
     except ValueError:
         return None
+    return number if math.isfinite(number) else None
 
 
 def to_int(value) -> int | None:

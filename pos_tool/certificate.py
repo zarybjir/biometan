@@ -17,12 +17,10 @@ from pathlib import Path
 from lxml import etree
 
 from .config import Settings
+from .ooxml import REL_NS, full_calc_on_load, q, rels_path, resolve, set_value, sheet_parts, split_ref, to_xml, write_zip
 from .schema import P
-from .util import fmt_date, is_blank, norm_key, to_float, to_int, to_text
+from .util import fmt_date, is_blank, norm_key, to_float, to_int, to_text, yes_no
 
-NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-REL_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
-PKG_REL_NS = "http://schemas.openxmlformats.org/package/2006/relationships"
 SHEET_NAME = "PoS form"
 MAX_LINES = 15
 
@@ -42,12 +40,7 @@ class CertificateData:
 
 
 def _yes_no(value, default: str) -> str:
-    key = norm_key(value)
-    if key in ("yes", "y", "true", "ano", "1"):
-        return "yes"
-    if key in ("no", "n", "false", "ne", "0"):
-        return "no"
-    return default
+    return {True: "yes", False: "no"}.get(yes_no(value), default)
 
 
 def _eec_method(value, default: str) -> str:
@@ -176,174 +169,97 @@ def build_certificate_data(lines: list[dict], settings: Settings) -> Certificate
 
 
 # --------------------------------------------------------------- XML level
-_CELL_RE = re.compile(r"([A-Z]+)(\d+)")
-
-
-def _col_index(letters: str) -> int:
-    index = 0
-    for ch in letters:
-        index = index * 26 + ord(ch) - 64
-    return index
-
-
-def _split(ref: str) -> tuple[int, int]:
-    match = _CELL_RE.fullmatch(ref)
-    if not match:
-        raise ValueError(f"Bad cell reference {ref}")
-    return int(match.group(2)), _col_index(match.group(1))
-
-
-def _q(tag: str) -> str:
-    return f"{{{NS}}}{tag}"
-
-
 def _get_cell(sheet_data, ref: str):
-    row_no, col_no = _split(ref)
+    row_no, col_no = split_ref(ref)
     row_el = None
-    for candidate in sheet_data.findall(_q("row")):
+    for candidate in sheet_data.findall(q("row")):
         number = int(candidate.get("r"))
         if number == row_no:
             row_el = candidate
             break
         if number > row_no:
-            row_el = etree.Element(_q("row"), r=str(row_no))
+            row_el = etree.Element(q("row"), r=str(row_no))
             candidate.addprevious(row_el)
             break
     if row_el is None:
-        row_el = etree.SubElement(sheet_data, _q("row"), r=str(row_no))
-    for cell in row_el.findall(_q("c")):
-        cell_row, cell_col = _split(cell.get("r"))
+        row_el = etree.SubElement(sheet_data, q("row"), r=str(row_no))
+    for cell in row_el.findall(q("c")):
+        cell_col = split_ref(cell.get("r"))[1]
         if cell_col == col_no:
             return cell
         if cell_col > col_no:
-            new = etree.Element(_q("c"), r=ref)
+            new = etree.Element(q("c"), r=ref)
             cell.addprevious(new)
             return new
-    return etree.SubElement(row_el, _q("c"), r=ref)
-
-
-def _set_value(cell, value) -> None:
-    for child in list(cell):
-        cell.remove(child)
-    if "t" in cell.attrib:
-        del cell.attrib["t"]
-    if value is None or value == "":
-        return
-    if isinstance(value, bool):
-        cell.set("t", "b")
-        etree.SubElement(cell, _q("v")).text = "1" if value else "0"
-    elif isinstance(value, (int, float)):
-        etree.SubElement(cell, _q("v")).text = repr(float(value)) if isinstance(value, float) else str(value)
-    else:
-        cell.set("t", "inlineStr")
-        is_el = etree.SubElement(cell, _q("is"))
-        t_el = etree.SubElement(is_el, _q("t"))
-        t_el.text = str(value)
-        t_el.set("{http://www.w3.org/XML/1998/namespace}space", "preserve")
-
-
-def _resolve(base: str, target: str) -> str:
-    if target.startswith("/"):
-        return target.lstrip("/")
-    parts = base.split("/")[:-1]
-    for piece in target.split("/"):
-        if piece == "..":
-            parts.pop()
-        elif piece != ".":
-            parts.append(piece)
-    return "/".join(parts)
-
-
-def _rels_path(part: str) -> str:
-    folder, name = part.rsplit("/", 1)
-    return f"{folder}/_rels/{name}.rels"
+    return etree.SubElement(row_el, q("c"), r=ref)
 
 
 def fill_template(template: Path, output: Path, data: CertificateData) -> Path:
     template, output = Path(template), Path(output)
     with zipfile.ZipFile(template) as src:
-        parts = {info.filename: src.read(info.filename) for info in src.infolist()}
-        infos = src.infolist()
-
-    workbook = etree.fromstring(parts["xl/workbook.xml"])
-    sheet_rid = None
-    for sheet in workbook.iter(_q("sheet")):
-        if sheet.get("name") == SHEET_NAME:
-            sheet_rid = sheet.get(f"{{{REL_NS}}}id")
-    if sheet_rid is None:
+        parts = {name: src.read(name) for name in src.namelist()}
+    sheet_part = sheet_parts(parts["xl/workbook.xml"], parts["xl/_rels/workbook.xml.rels"]).get(SHEET_NAME)
+    if not sheet_part or sheet_part not in parts:
         raise ValueError(f"Sheet '{SHEET_NAME}' not found in the template.")
-    wb_rels = etree.fromstring(parts["xl/_rels/workbook.xml.rels"])
-    sheet_part = None
-    for rel in wb_rels:
-        if rel.get("Id") == sheet_rid:
-            sheet_part = _resolve("xl/workbook.xml", rel.get("Target"))
     sheet_xml = etree.fromstring(parts[sheet_part])
-    sheet_data = sheet_xml.find(_q("sheetData"))
+    sheet_data = sheet_xml.find(q("sheetData"))
 
     for ref, value in data.cells.items():
-        _set_value(_get_cell(sheet_data, ref), value)
+        set_value(_get_cell(sheet_data, ref), value)
     # Drop cached results so that every formula is recalculated on open
-    for f_el in sheet_data.iter(_q("f")):
+    for f_el in sheet_data.iter(q("f")):
         cell = f_el.getparent()
-        for v_el in cell.findall(_q("v")):
+        for v_el in cell.findall(q("v")):
             cell.remove(v_el)
         if cell.get("t") in ("str", "b", "e", "n"):
             del cell.attrib["t"]
-    parts[sheet_part] = etree.tostring(sheet_xml, xml_declaration=True, encoding="UTF-8", standalone=True)
-
-    # Full recalculation when the file is opened
-    calc = workbook.find(_q("calcPr"))
-    if calc is None:
-        calc = etree.SubElement(workbook, _q("calcPr"))
-    calc.set("fullCalcOnLoad", "1")
-    parts["xl/workbook.xml"] = etree.tostring(workbook, xml_declaration=True, encoding="UTF-8", standalone=True)
-
+    changed = {sheet_part: to_xml(sheet_xml)}
+    workbook = etree.fromstring(parts["xl/workbook.xml"])
+    full_calc_on_load(workbook)
+    changed["xl/workbook.xml"] = to_xml(workbook)
     if data.checkboxes:
-        _set_checkboxes(parts, sheet_part, sheet_xml, data.checkboxes)
-
+        changed.update(_set_checkboxes(parts, sheet_part, sheet_xml, data.checkboxes))
     output.parent.mkdir(parents=True, exist_ok=True)
-    tmp = output.with_name(f"~tmp_{output.name}")
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
-        for info in infos:
-            dst.writestr(info, parts[info.filename])
-    tmp.replace(output)
+    write_zip(template, output, changed)
     return output
 
 
-def _set_checkboxes(parts: dict, sheet_part: str, sheet_xml, states: dict[str, bool]) -> None:
+def _set_checkboxes(parts: dict, sheet_part: str, sheet_xml, states: dict[str, bool]) -> dict[str, bytes]:
+    """Changed parts (ctrlProps, VML) for the checkbox states."""
+    changed: dict[str, bytes] = {}
     rels = {}
-    rels_part = _rels_path(sheet_part)
-    if rels_part in parts:
-        for rel in etree.fromstring(parts[rels_part]):
-            rels[rel.get("Id")] = (rel.get("Type"), _resolve(sheet_part, rel.get("Target")))
+    if rels_path(sheet_part) in parts:
+        for rel in etree.fromstring(parts[rels_path(sheet_part)]):
+            rels[rel.get("Id")] = (rel.get("Type", ""), resolve(sheet_part, rel.get("Target", "")))
     vml_part = next((target for kind, target in rels.values() if kind.endswith("/vmlDrawing")), None)
-    for control in sheet_xml.iter(_q("control")):
+    for control in sheet_xml.iter(q("control")):
         name = control.get("name")
         if name not in states:
             continue
         checked = states[name]
         rid = control.get(f"{{{REL_NS}}}id")
-        if rid in rels:
+        if rid in rels and rels[rid][1] in parts:
             prop_part = rels[rid][1]
-            prop = etree.fromstring(parts[prop_part])
+            prop = etree.fromstring(changed.get(prop_part, parts[prop_part]))
             if checked:
                 prop.set("checked", "Checked")
-            elif "checked" in prop.attrib:
-                del prop.attrib["checked"]
-            parts[prop_part] = etree.tostring(prop, xml_declaration=True, encoding="UTF-8", standalone=True)
+            else:
+                prop.attrib.pop("checked", None)
+            changed[prop_part] = to_xml(prop)
         if vml_part and vml_part in parts:
-            parts[vml_part] = _vml_checked(parts[vml_part], control.get("shapeId"), checked)
+            changed[vml_part] = _vml_checked(changed.get(vml_part, parts[vml_part]), control.get("shapeId"), checked)
+    return changed
 
 
 def _vml_checked(vml: bytes, shape_id: str, checked: bool) -> bytes:
     text = vml.decode("utf-8", errors="replace")
-    marker = f'id="_x0000_s{shape_id}"'
-    start = text.find(marker)
+    start = text.find(f'id="_x0000_s{shape_id}"')
     if start < 0:
         return vml
     end = text.find("</v:shape>", start)
-    block = text[start:end]
-    block = re.sub(r"\s*<x:Checked>\d</x:Checked>", "", block)
+    if end < 0:
+        raise ValueError(f"Checkbox shape {shape_id} in the template is not complete.")
+    block = re.sub(r"\s*<x:Checked>\d</x:Checked>", "", text[start:end])
     if checked:
         block = block.replace("</x:ClientData>", "<x:Checked>1</x:Checked></x:ClientData>")
     return (text[:start] + block + text[end:]).encode("utf-8")
@@ -378,35 +294,6 @@ def generate(lines: list[dict], settings: Settings, output_dir: str | Path | Non
     return path, warnings
 
 
-_EXCEL = None
-
-
-def _excel_app():  # pragma: no cover - Windows + Excel only
-    """One hidden Excel for all PDF exports of the session (starting Excel takes seconds)."""
-    global _EXCEL
-    import xlwings as xw
-    if _EXCEL is not None:
-        try:
-            _EXCEL.books.count  # still alive?
-            return _EXCEL
-        except Exception:
-            _EXCEL = None
-    _EXCEL = xw.App(visible=False, add_book=False)
-    _EXCEL.display_alerts = False
-    _EXCEL.screen_updating = False
-    return _EXCEL                     # closed by excel_thread.shutdown when the app ends
-
-
-def close_excel() -> None:  # pragma: no cover - Windows + Excel only
-    global _EXCEL
-    if _EXCEL is not None:
-        try:
-            _EXCEL.quit()
-        except Exception:
-            pass
-        _EXCEL = None
-
-
 def export_pdf(xlsx: Path, mode: str) -> Path:
     pdf = xlsx.with_suffix(".pdf")
     if mode == "libreoffice":
@@ -423,8 +310,8 @@ def export_pdf(xlsx: Path, mode: str) -> Path:
 
 
 def _export_pdf_excel(xlsx: Path, pdf: Path) -> Path:  # pragma: no cover - Windows + Excel only
-    app = _excel_app()
-    book = app.books.open(str(xlsx), update_links=False, read_only=True)
+    from .excel_thread import excel_app
+    book = excel_app().books.open(str(xlsx), update_links=False, read_only=True)
     try:
         # ExportAsFixedFormat on the form sheet only; xlwings' to_pdf hides the other sheets,
         # which Excel refuses ("Unable to set the Visible property of the Worksheet class")

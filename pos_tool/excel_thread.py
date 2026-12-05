@@ -4,7 +4,7 @@
   every call on it live in this one thread.
 - The app starts Excel in this thread right after start-up (``prewarm``): the first save or PDF
   then does not wait the seconds Excel needs to start.
-- The caller waits for the result with ``wait`` (the UI installs a waiter that keeps the window
+- The caller waits for the result with ``call`` (the UI installs a waiter that keeps the window
   painted, so the app does not look frozen) or does not wait at all (``submit``: PDF export in
   the background).
 """
@@ -80,17 +80,44 @@ def prewarm() -> Future | None:
     """Start the hidden Excel in the background (Windows with xlwings only)."""
     if not available():
         return None
-    from .certificate import _excel_app
-    return submit(_excel_app)
+    return submit(excel_app)
 
 
 def shutdown() -> None:
     global _executor
     if _executor is not None:
-        from .certificate import close_excel
         try:
-            _executor.submit(close_excel).result(timeout=10)
+            _executor.submit(_close_excel).result(timeout=10)
         except Exception:
             pass
         _executor.shutdown(wait=False)
         _executor = None
+
+
+_EXCEL = None
+
+
+def excel_app():  # pragma: no cover - Windows + Excel only
+    """The hidden Excel of the session (saving, PDF export); call in the Excel thread only."""
+    global _EXCEL
+    import xlwings as xw
+    if _EXCEL is not None:
+        try:
+            _EXCEL.books.count  # still alive?
+            return _EXCEL
+        except Exception:
+            _EXCEL = None
+    _EXCEL = xw.App(visible=False, add_book=False)
+    _EXCEL.display_alerts = False
+    _EXCEL.screen_updating = False
+    return _EXCEL                     # closed by shutdown when the app ends
+
+
+def _close_excel() -> None:  # pragma: no cover - Windows + Excel only
+    global _EXCEL
+    if _EXCEL is not None:
+        try:
+            _EXCEL.quit()
+        except Exception:
+            pass
+        _EXCEL = None

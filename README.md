@@ -106,21 +106,26 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
 - **Certifikát**: vyplňuje se `templates/PoS_Template_4.0.xlsx` na úrovni XML, takže zůstanou
   zaškrtávací pole a rozbalovací seznamy. Volitelně se exportuje PDF (Excel nebo LibreOffice).
 - **Ukládání**: před každým uložením se databáze zálohuje (`_backup_pos_tool` vedle databáze nebo
-  složka ze Settings). Pokud soubor mezitím změnil někdo jiný, uložení se odmítne a data se načtou znovu.
-- **`.xlsx` / `.xlsm` (doporučeno)**: změněné řádky se zapíšou přímo do XML listu v souboru, bez
+  složka ze Settings; promazávají se jen zálohy této databáze). Zapisují se jen buňky, které se změnily;
+  buňka, kterou nikdo neměnil, si i při posunu řádku (smazání řádku nad ní) ponechá původní obsah,
+  sloupce bez názvu se posouvají s řádkem. Po každém zápisu se zapsané buňky přečtou zpět; při chybě
+  se soubor vrátí do stavu před uložením. Pokud soubor mezitím změnil někdo jiný (data, vložený sloupec
+  nebo řádek nad hlavičkou), uložení se odmítne a data se načtou znovu. Vzorce v jiných sloupcích než
+  `Value [EUR]` se při posunu řádku nahradí hodnotou.
+- **`.xlsx` / `.xlsm` (doporučeno)**: změněné buňky se zapíšou přímo do XML listu v souboru, bez
   Excelu (uložení exportu kolem 0,2 s). Ostatní části souboru (styly, ostatní listy, ověření dat,
   makra) se zkopírují beze změny; nový řádek převezme formát řádku nad ním, rozsah automatického
   filtru se prodlouží, `Value [EUR]` zůstává vzorec a Excel sešit při otevření přepočítá. Zapsané
-  řádky se po uložení načtou zpět a porovnají; při chybě se soubor vrátí ze zálohy a uloží se přes
-  Excel. Je-li databáze otevřená v Excelu (soubor `~$…`), zapisuje se do otevřeného sešitu přes Excel.
+  buňky se po uložení načtou zpět a porovnají; při chybě se soubor vrátí ze zálohy a uloží se jinak.
+  Je-li databáze otevřená v Excelu (soubor `~$…`), zapisuje se do otevřeného sešitu přes Excel.
   Převod: v Excelu „Uložit jako → Sešit Excelu (.xlsx)“ (s makry `.xlsm`) a v Settings vybrat nový
   soubor. Tabulky („Formátovat jako tabulku“) zápis nerozšiřuje – listy mají být obyčejné rozsahy.
 - `.xlsb` se ukládá přes Excel (balíček `xlwings`, pouze Windows). Je-li databáze
   otevřená v Excelu, zapíše se do otevřeného sešitu a uloží. Po uložení se kontroluje, že se soubor změnil.
 - **Ukládání SQL dotazy** (Settings → Save method = `sql`; výchozí `auto` ukládá přes Excel, který zůstává skrytě spuštěný – uložení pod 1 s): databáze se otevře jako
   databáze přes ovladač Microsoft ACE OLEDB (součást Office) a zapíšou se jen změněné buňky
-  (`UPDATE [PoS$A15:BA15] SET F7='…'`), nové řádky `INSERT`em. Excel se nespouští. Po zápisu se
-  listy načtou zpět a porovnají; při chybě se soubor vrátí ze zálohy a použije se zápis přes Excel.
+  (`UPDATE [PoS$G15:G15] SET F1='…'`), i u nových řádků. Excel se nespouští. Po zápisu se
+  buňky načtou zpět a porovnají; při chybě se soubor vrátí ze zálohy a použije se zápis přes Excel.
   Je-li databáze otevřená v Excelu, zapisuje se rovnou přes Excel. Omezení: nový řádek tranše dostane
   ve sloupci `Value [EUR]` hodnotu místo vzorce. Příkaz `DELETE` ovladač pro Excel nepodporuje, proto
   se při smazání následující řádky posunou nahoru a poslední řádek se vyprázdní (zůstane jen formát).

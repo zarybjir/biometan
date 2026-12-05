@@ -20,8 +20,10 @@ Zadání a popis karet: `README.md`.
 - `pos_tool/schema.py` – názvy sloupců 1:1 podle hlavičky v Excelu (včetně překlepů jako
   `Total emmissions`, `low ILUC risk ` s mezerou na konci), typy sloupců, povinné sloupce, vzorce.
 - `pos_tool/store.py` – načtení/uložení databáze. Čtení přes python-calamine (rychlé), záložně
-  pyxlsb/openpyxl. Zápis `.xlsx/.xlsm` přímo do XML (`xmlwriter.py`), `.xlsb` přes xlwings (Excel),
-  záložně SQL/openpyxl. Zálohy, kontrola změn obsahu před uložením.
+  pyxlsb/openpyxl. `Sheet.changes()` spočítá změněné buňky (`writers.CellOp`/`SheetOps`), zapisovače
+  je jen provedou: `xmlwriter.py` (`.xlsx/.xlsm`), `writers.py` (Excel přes xlwings, openpyxl),
+  `sqlwriter.py` (ACE). Zálohy, kontrola změn obsahu před uložením.
+- `pos_tool/ooxml.py` – společné pomocné funkce pro XML uvnitř `.xlsx` (buňky, vazby, `calcPr`, zip).
 - `pos_tool/domain/register.py` – smlouvy a tranše: cena podle CI, předběžné tranše, nahrazování.
 - `pos_tool/domain/transfer.py` – export (převod certifikátů), nepřevedené objemy, číslování PoS.
 - `pos_tool/domain/analytics.py` – Overview a Prediction (pandas).
@@ -34,9 +36,20 @@ Zadání a popis karet: `README.md`.
 
 - Řádky listů jsou v paměti jako `list[dict]` klíčovaný textem hlavičky. Nové sloupce v Excelu se
   načtou automaticky (jako text); typ přidej do `schema.py`.
-- Při ukládání se přepisuje jen datová oblast (od řádku 2) listů Contracts/Tranches/PoS; hlavička,
-  formáty a ostatní listy zůstávají. `Value [EUR]` se zapisuje jako vzorec `=J{r}*H{r}`, sloupec
-  `filter` v PoS se nezapisuje.
+- Ukládání (`Database.save`): zapisují se jen buňky, jejichž obsah se liší od souboru. `Sheet.disk`
+  drží původní hodnoty buněk ze souboru; buňka, kterou uživatel neměnil, se i při posunu řádku zapíše
+  původní hodnotou (text v číselném sloupci, číslo v textovém). Řádky jsou husté pod hlavičkou.
+  Sloupce bez hlavičky (`_colN`) a hodnoty vpravo za hlavičkou se zapisují s řádkem (v UI skryté).
+  `Value [EUR]` je vzorec `=J{r}*H{r}` (nový řádek ho dostane, existující si ho nechá), sloupec
+  `filter` v PoS se nezapisuje. Vzorce v jiných sloupcích se při posunu řádku přepíšou hodnotou
+  (čtečka vrací jen hodnoty) – známé omezení.
+- Postup zápisu pro všechny zapisovače: záloha (nebo dočasná kopie `~safety_`) → zápis → zpětné
+  přečtení zapsaných buněk a hlavičky (`_verify`) → při chybě obnova souboru a další zapisovač.
+- Konflikt (`changed_by_others`): jiný obsah datových sloupců, jiná hlavička nebo její řádek
+  (vložený sloupec/řádek) → `ConflictError`. Zálohy `<název>_RRRRMMDD_HHMMSS[_n].<přípona>`;
+  promazávají se jen soubory přesně tohoto tvaru.
+- Duplicitní názvy sloupců se při načtení odliší příponou ` (2)` a ohlásí ve stavovém řádku
+  (`Database.warnings`). Hlavičky se párují tolerantně na názvy ze `schema` (C/T/P).
 - Šablonu PoS **neotvírat přes openpyxl pro zápis** – zahodí zaškrtávací pole (form controls)
   a rozšířené validace dat. Upravuje se jen XML listu `PoS form` (+ ctrlProps/VML u nepropojených
   zaškrtávacích polí „Same as address…“) a nastavuje se `fullCalcOnLoad`.
@@ -46,24 +59,19 @@ Zadání a popis karet: `README.md`.
 - Entita (vzor čísla PoS) se hledá tolerantně (`transfer.resolve_entity_code`): kód nebo název,
   pořadí cílová smlouva → nákupní smlouva → `default_entity`.
 - XML zapisovač (`xmlwriter.py`, `.xlsx/.xlsm`, výchozí): parsuje jen zapisované řádky (lxml v obalu
-  `<wrap>` s xmlns z kořene listu), ostatní řádky a části zipu zůstávají jako původní bajty. Hustý
-  zápis od řádku pod hlavičkou, styl nového řádku z řádku nad ním, texty jako inlineStr, data jako
-  sériová čísla, vzorcové sloupce si nechají `<f>` (nový řádek dostane vzorec, aktualizuje se `<v>`),
-  `fullCalcOnLoad`, `calcChain.xml` se odstraní, prodlužuje se `dimension`, `autoFilter` a
-  `_xlnm._FilterDatabase`. Přepsání předlohy sdíleného vzorce, kterou používají nepřepisované buňky,
-  → `XmlWriterError` a uloží se přes Excel. Ověření: `Database._verify_rows` (jen zapsané řádky).
-  Soubor otevřený v Excelu (`~$`) → zápis přes Excel.
+  `<wrap>` s xmlns z kořene listu), ostatní řádky a části zipu zůstávají jako původní bajty. Styl nové
+  buňky z řádku nad ní, texty jako inlineStr, data jako sériová čísla, `fullCalcOnLoad`
+  (`ooxml.full_calc_on_load`, na místo dané schématem), `calcChain.xml` se odstraní, prodlužuje se
+  `dimension`, `autoFilter` a `_xlnm._FilterDatabase`. Přepsání předlohy sdíleného vzorce, kterou
+  používají nepřepisované buňky, → `XmlWriterError` a uloží se jinak. Soubor otevřený v Excelu (`~$`)
+  → zápis přes Excel.
 - Pořadí zapisovačů v `Database.writers()` (auto): `.xlsx/.xlsm` `xml` → `excel` → `sql` → `openpyxl`;
-  `.xlsb` `excel` → `sql`. Excel s běžícím skrytým
-  oknem uloží změnu exportu za ~0,8 s (diagnostika u uživatele); ACE na reálném .xlsb nepřijal adresaci
-  buněk (F1 neznámé) – viz `sqlwriter.probe`. SQL zapisovač (`sqlwriter.py`): jen změněné buňky,
-  HDR=NO a adresace jedné buňky `[List$AV15:AV15]`, pozice z `Sheet.row_numbers`.
-  SQL zápis se ověřuje zpětným čtením (`_verify`); při chybě se soubor obnoví ze zálohy a zkusí
-  se další zapisovač. Testy SQL běží přes falešný ovladač `_fake_ace` v `tests/test_domain.py`.
-- Ukládají se jen změněné listy (porovnání se `snapshot` z načtení); přes Excel jen změněné
-  řádky, blokově, s vypnutým přepočtem. openpyxl vždy přepisuje celý soubor (pomalé).
-- Zápis `.xlsb` přes xlwings jde do sešitu otevřeného v Excelu, pokud existuje; `Database.save`
-  hlásí chybu, když se mtime souboru nezměnil.
+  `.xlsb` `excel` → `sql`. Excel s běžícím skrytým oknem uloží změnu exportu za ~0,8 s; zapisuje
+  obdélníky buněk (`writers.blocks`). ACE na reálném .xlsb nepřijal adresaci buněk (F1 neznámé) –
+  viz `sqlwriter.probe`. SQL: jedna `UPDATE [List$AV15:AV15]` na buňku, vzorce nepřepisuje.
+  Testy SQL běží přes falešný ovladač `_fake_ace` v `tests/test_domain.py`.
+- Zápis přes xlwings jde do sešitu otevřeného v Excelu, pokud existuje; když se soubor nezměnil
+  (`mtime_ns` + velikost), je to chyba.
 - Filtry sloupců: `ui/column_filter.py` (`ColumnFilterRow`, `matches`); `FilterProxy.column_filters`
   pro modely, `hide_rows` pro QTableWidget. Zaškrtnutí označené oblasti: `widgets.install_check_area`
   a `column_filter.install_check_area_widget` (kliknutí do označení nemění výběr).
@@ -71,7 +79,7 @@ Zadání a popis karet: `README.md`.
   `add_to_tranche` (přičtení objemu, vážené CI), `rename_contract_refs`. Sloupce jsou volitelné –
   když v sešitu chybí, hodnoty se nezapisují.
 - Excel automatizace (uložení přes xlwings, PDF) běží jen ve vlákně `excel_thread` (COM objekty patří
-  vláknu). Po startu se skrytý Excel spustí na pozadí (`prewarm`), UI čeká přes `excel_thread.waiter`
+  vláknu); skrytý Excel vlastní `excel_thread.excel_app()`. Po startu se skrytý Excel spustí na pozadí (`prewarm`), UI čeká přes `excel_thread.waiter`
   (okno se překresluje). PDF po exportu: `certificate.generate(..., pdf_jobs=[])` vrátí hned, stav
   ve stavovém řádku. Excel se zavírá v `aboutToQuit` → `excel_thread.shutdown`.
 - Rychlý start: pandas se načítá až při zobrazení Overview/Prediction (nic v UI ho neimportuje
