@@ -412,3 +412,12 @@ def test_pos_list_collapses_when_another_tranche_opens(window):
     assert not tab.certs_toggle.isChecked() and not tab.certs.isVisible()
     tab.certs_toggle.setChecked(True)                # expanded again: the height set before
     assert abs(tab.certs_split.sizes()[1] - (total - total // 4)) <= 2
+
+
+def test_tables_scroll_by_pixels(window):
+    from PySide6.QtWidgets import QAbstractItemView
+    win, _, _ = window
+    views = [win.certificates_tab.table, win.tranches_tab.certs, win.export_tab.tree, win.export_tab.lines]
+    for view in views:
+        assert view.verticalScrollMode() == QAbstractItemView.ScrollPerPixel
+        assert view.horizontalScrollMode() == QAbstractItemView.ScrollPerPixel

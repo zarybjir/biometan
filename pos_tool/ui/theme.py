@@ -42,8 +42,16 @@ def _font() -> QFont:
     return font
 
 
+def smooth_scroll(view: QAbstractItemView) -> None:
+    """Scroll by pixels, not by whole rows / columns (the view does not jump)."""
+    view.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+    view.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+    view.horizontalScrollBar().setSingleStep(20)
+
+
 def style_table(view: QAbstractItemView, row_height: int = 32) -> None:
-    """Flat table: no grid, taller rows, whole-row selection."""
+    """Flat table: no grid, taller rows, whole-row selection, smooth scrolling."""
+    smooth_scroll(view)
     # Windows gives item views their own (smaller) font; use the application font everywhere
     view.setFont(QApplication.font())
     view.setAlternatingRowColors(False)

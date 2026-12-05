@@ -151,7 +151,8 @@ Zadání a popis karet: `README.md`.
   s číslem `widgets.NUMBER_INPUT`; zadání s čárkou i tečkou převádí `util.to_float`.
 - Texty v aplikaci jsou anglicky (stejně jako názvy karet a sloupců) a v neutrálním tónu.
 - Vzhled: čistý plochý styl, jedna akcentová barva, světlý/tmavý režim. Barvy a QSS jen v
-  `ui/theme.py`, ikonky v `ui/icons/`. Tabulky přes `style_table()`, tlačítka přes `widgets.button()`
+  `ui/theme.py`, ikonky v `ui/icons/`. Tabulky přes `style_table()` (i plynulé scrollování po pixelech,
+  jiné seznamy `smooth_scroll()`), tlačítka přes `widgets.button()`
   s variantou `primary` / `danger` / `ghost`. Nepoužívat natvrdo barvy v jednotlivých kartách.
 - Dokumentace pro uživatele (README) je česky.
 - Před commitem spusť testy.

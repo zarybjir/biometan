@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..util import join_refs, norm_key, split_refs
+from .theme import smooth_scroll
 from .widgets import button
 
 # (reference as written in the cell, text shown in the list and searched)
@@ -67,6 +68,7 @@ class RefPicker(QDialog):
         self.search.setClearButtonEnabled(True)
         layout.addWidget(self.search)
         self.list = QListWidget()
+        smooth_scroll(self.list)
         layout.addWidget(self.list, 1)
         self.count = QLabel()
         self.count.setObjectName("muted")
