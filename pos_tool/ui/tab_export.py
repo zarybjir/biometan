@@ -140,7 +140,6 @@ class ExportTab(QWidget):
         splitter.setStretchFactor(1, 6)
         splitter.setStretchFactor(2, 2)
         splitter.setSizes([520, 640, 340])
-        right.setMaximumWidth(420)
         layout.addWidget(splitter, 1)
 
         self.load_btn.clicked.connect(self.load)

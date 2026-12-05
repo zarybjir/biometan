@@ -63,6 +63,10 @@ Zadání a popis karet: `README.md`.
   když v sešitu chybí, hodnoty se nezapisují.
 - `run_pos_tool.bat` spouští `pythonw` (bez konzole); chyby při startu ukáže MessageBox
   (`__main__._message_box`) a log. Parametr `console` = spuštění s konzolí.
+- Odebrání řádků z tranše: `transfer.remove_from_tranche` (vrací objem zdrojům, `register.remove_link`).
+- Rozvržení: `ui/layout.py` (`capture`/`apply`/`reset`), uloží se jen tlačítkem v Settings
+  (`settings["layout"]`), widgety se párují podle pořadí v okně.
+- Dvojklik v PoS listu tranše → `MainWindow.open_certificate` → `SheetTab.show_record`.
 - Doklady PoS hledá `archive.find_documents` (Settings `certificate_archive`).
 - Chybějící údaje se nehlásí chybou, ale dotazem (`domain/missing.py`, dialog `ui/dialogs.py`):
   doménové funkce dostanou `ask` a dotazy pokládají před jakoukoli změnou dat; zrušení = `Cancelled`.

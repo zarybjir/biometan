@@ -103,6 +103,10 @@ def add_link(row: dict, column: str, ref: str) -> None:
     row[column] = join_refs(split_refs(row.get(column)) + [ref])
 
 
+def remove_link(row: dict, column: str, ref: str) -> None:
+    row[column] = join_refs([r for r in split_refs(row.get(column)) if norm_key(r) != norm_key(ref)])
+
+
 def link_tranches(source: dict, destination: dict) -> None:
     """Source tranche (purchase) -> destination tranche (sale) in the Source/Destination columns."""
     add_link(destination, T.SOURCE, tranche_ref(source))

@@ -189,6 +189,26 @@ def test_tranche_certificates_and_add(window):
                     and t["Tranche number"] == sale["Tranche number"])
     assert extended["Quantity HHV [MWh]"] > sale["Quantity HHV [MWh]"] and extended["Source"] == "B-001#1"
 
+    # double-click in the PoS list opens the line in Certificates
+    tab = win.tranches_tab
+    row = next(r for r in tab.sheet.rows if r["Contract number"] == "S-001"
+               and r["Tranche number"] == sale["Tranche number"])
+    tab.open_editor(row, False)
+    assert tab.certs.rowCount() == 2
+    win.certificates_tab.filter_bar.search.setText("nothing matches this")
+    tab.certs.cellDoubleClicked.emit(0, 0)
+    certs = win.certificates_tab
+    assert win.tabs.currentWidget() is certs and certs.current is tab.cert_lines[0]
+    assert certs.side.isVisible() and certs.selected_rows()[0] is tab.cert_lines[0]
+    # removing all lines returns the volume and deletes the empty tranche
+    win.tabs.setCurrentWidget(tab)
+    tab.open_editor(row, False)
+    tab.certs.selectAll()
+    tab.remove_certificates()
+    again = Database(db).load()
+    assert len(again.tranches.rows) == before - 1
+    assert not any(r.get("Contract number") == "S-001" for r in again.pos.rows)
+
 
 def test_check_marked_buttons(window):
     win, _, _ = window
@@ -209,3 +229,28 @@ def test_check_marked_buttons(window):
     export.lines.selectAll()
     export.marked_btn.click()
     assert len(export.selections()) == 2
+
+
+def test_save_and_reset_layout(window):
+    from pos_tool.ui import layout
+    win, _, _ = window
+    win.resize(1400, 900)
+    win.show()
+    QApplication.processEvents()
+    certs = win.certificates_tab
+    certs.filter_bar.search.setText("CZ")
+    certs.direction.setCurrentIndex(2)
+    certs.column_filters.edits[3].setText(">5")
+    win.tranches_tab.show_preliminary.setChecked(False)
+    win.settings_tab.save_layout()
+    saved = win.state.settings["layout"]
+    assert saved["tabs"]["PoS"]["search"] == "CZ" and any("3" in c or 3 in c for c in saved["column_filters"])
+    win.settings_tab.reset_layout()
+    assert certs.filter_bar.search.text() == "" and certs.direction.currentIndex() == 0
+    assert certs.column_filters.conditions() == {} and win.tranches_tab.show_preliminary.isChecked()
+    assert win.state.settings["layout"] is None
+    import json
+    layout.apply(win, json.loads(json.dumps(saved)))        # as read from settings.json
+    assert certs.filter_bar.search.text() == "CZ" and certs.direction.currentIndex() == 2
+    assert certs.column_filters.edits[3].text() == ">5" and not win.tranches_tab.show_preliminary.isChecked()
+    win.close()

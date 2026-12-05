@@ -81,6 +81,23 @@ class CertificatesTab(SheetTab):
             return cache[key] == wanted
         self.proxy.set_extra(predicate)
 
+    def clear_filters(self) -> None:
+        super().clear_filters()
+        self.direction.setCurrentIndex(0)
+
+    def show_record(self, row: dict) -> None:
+        super().show_record(row)
+        # the other lines of the same PoS are marked too
+        number = norm_key(row.get(P.NUMBER))
+        if number:
+            from PySide6.QtCore import QItemSelectionModel
+            selection = self.table.selectionModel()
+            for r in range(self.proxy.rowCount()):
+                source = self.model.row_at(self.proxy.mapToSource(self.proxy.index(r, 0)).row())
+                if source is not row and norm_key(source.get(P.NUMBER)) == number:
+                    selection.select(self.proxy.index(r, 0),
+                                     QItemSelectionModel.Select | QItemSelectionModel.Rows)
+
     def on_data_changed(self) -> None:
         super().on_data_changed()
         if hasattr(self, "direction"):
@@ -254,53 +271,77 @@ class TranchesTab(SheetTab):
         self.toolbar.insertWidget(4, self.show_preliminary)
         self.price_btn.clicked.connect(self.recalculate_price)
         self.on_add_certificates = None     # set by the main window: callable(contract, tranche number)
+        self.on_open_certificate = None     # set by the main window: callable(PoS line)
 
-        # certificates of the open tranche, below the editor
-        self.certs_box = QGroupBox("Certificates")
+        # PoS list of the open tranche below the editor: collapsed to its title bar, expands to half height
+        from PySide6.QtWidgets import QSplitter, QWidget
+        self.certs_box = QWidget()
+        self.certs_box.setObjectName("panel")
         box = QVBoxLayout(self.certs_box)
-        self.certs = QTableWidget(0, len(self.CERT_COLUMNS))
-        self.certs.setHorizontalHeaderLabels([c for c, _ in self.CERT_COLUMNS])
-        self.certs.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        style_table(self.certs, row_height=28)
-        self.certs.horizontalHeader().setStretchLastSection(True)
-        box.addWidget(self.certs, 1)
-        row = QHBoxLayout()
+        box.setContentsMargins(0, 4, 0, 0)
+        head = QHBoxLayout()
+        self.certs_toggle = button("PoS list", variant="ghost", tooltip="Show / hide the PoS of this tranche")
+        self.certs_toggle.setCheckable(True)
+        self.certs_toggle.toggled.connect(self._toggle_certs)
         self.certs_label = QLabel()
         self.certs_label.setObjectName("muted")
         self.add_certs_btn = button("Add certificates", primary=True,
                                     tooltip="Open Export with this tranche as the target")
         self.add_certs_btn.clicked.connect(self.add_certificates)
-        row.addWidget(self.certs_label, 1)
-        row.addWidget(self.add_certs_btn)
-        box.addLayout(row)
-        self.certs.setMinimumHeight(90)
-        # editor and certificates in a vertical splitter (drag the bar to change the heights)
-        from PySide6.QtWidgets import QSplitter, QWidget
-        editor_item = self.side_layout.takeAt(0)
-        editor_box = QWidget()
-        editor_layout = QVBoxLayout(editor_box)
-        editor_layout.setContentsMargins(0, 0, 0, 0)
-        editor_layout.addLayout(editor_item.layout())
-        split = QSplitter(Qt.Vertical)
-        split.setChildrenCollapsible(False)
-        split.addWidget(editor_box)
-        split.addWidget(self.certs_box)
-        split.setStretchFactor(0, 3)
-        split.setStretchFactor(1, 2)
-        self.side_layout.insertWidget(0, split, 1)
+        head.addWidget(self.certs_toggle)
+        head.addWidget(self.certs_label, 1)
+        self.remove_certs_btn = button("Remove selected", variant="danger",
+                                       tooltip="Remove the selected PoS lines from this tranche")
+        self.remove_certs_btn.clicked.connect(self.remove_certificates)
+        head.addWidget(self.remove_certs_btn)
+        head.addWidget(self.add_certs_btn)
+        box.addLayout(head)
+        self.certs = QTableWidget(0, len(self.CERT_COLUMNS))
+        self.certs.setHorizontalHeaderLabels([c for c, _ in self.CERT_COLUMNS])
+        self.certs.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        style_table(self.certs, row_height=28)
+        self.certs.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.certs.horizontalHeader().setStretchLastSection(True)
+        self.certs.hide()
+        self.certs.setToolTip("Double-click: open the PoS line in Certificates")
+        self.certs.cellDoubleClicked.connect(self._open_certificate)
+        box.addWidget(self.certs, 1)
+        self.side_layout.removeWidget(self.editor_row)
+        self.certs_split = QSplitter(Qt.Vertical)
+        self.certs_split.setChildrenCollapsible(False)
+        self.certs_split.addWidget(self.editor_row)
+        self.certs_split.addWidget(self.certs_box)
+        self.certs_split.setStretchFactor(0, 1)
+        self.certs_split.setStretchFactor(1, 0)
+        self.side_layout.insertWidget(0, self.certs_split, 1)
+        self._toggle_certs(False)
 
     CERT_COLUMNS = [("PoS", P.NUMBER), ("Line", P.LINE), ("Feedstock", P.FEEDSTOCK), ("HHV [MWh]", P.HHV),
                     ("CI", P.CI), ("Previous PoS", P.PREVIOUS), ("Following PoS", P.FOLLOWING)]
 
+    def _toggle_certs(self, expanded: bool) -> None:
+        self.certs.setVisible(expanded)
+        self.remove_certs_btn.setVisible(expanded)
+        self.certs_toggle.setText(("▾ " if expanded else "▸ ") + "PoS list")
+        if expanded:
+            self.certs_box.setMaximumHeight(16777215)
+            total = sum(self.certs_split.sizes()) or self.certs_split.height()
+            self.certs_split.setSizes([total // 2, total - total // 2])
+        else:
+            self.certs_box.setMaximumHeight(self.certs_box.sizeHint().height())
+
     def on_editor_opened(self) -> None:
         self.certs.setRowCount(0)
         row = self.current
+        self.cert_lines = []
         if row is None or self.is_new:
             self.certs_label.setText("")
             self.add_certs_btn.setEnabled(False)
+            self.remove_certs_btn.setEnabled(False)
             return
         lines = sorted(register.pos_lines_of_tranche(self.state.db, row.get(T.CONTRACT), row.get(T.NUMBER)),
                        key=lambda r: (norm_key(r.get(P.NUMBER)), to_int(r.get(P.LINE)) or 0))
+        self.cert_lines = lines
         for line in lines:
             r = self.certs.rowCount()
             self.certs.insertRow(r)
@@ -322,8 +363,60 @@ class TranchesTab(SheetTab):
         outgoing = register.direction(contract) == "out"
         real = not register.is_preliminary(row)
         self.add_certs_btn.setEnabled(outgoing and real)
+        self.remove_certs_btn.setEnabled(bool(lines))
         self.add_certs_btn.setToolTip("Open Export with this tranche as the target" if outgoing and real else
                                       "Only for real tranches of sales contracts")
+
+    def _open_certificate(self, row: int, _column: int = 0) -> None:
+        if self.on_open_certificate is not None and 0 <= row < len(self.cert_lines):
+            self.on_open_certificate(self.cert_lines[row])
+
+    def remove_certificates(self) -> None:
+        if self.current is None:
+            return
+        rows = sorted({i.row() for i in self.certs.selectedIndexes()})
+        lines = [self.cert_lines[r] for r in rows if r < len(self.cert_lines)]
+        if not lines:
+            QMessageBox.information(self, "Remove certificates", "Select PoS lines in the PoS list first.")
+            return
+        contract = register.find_contract(self.state.db, self.current.get(T.CONTRACT))
+        outgoing = register.direction(contract) == "out"
+        volume = sum(transfer.line_hhv(r) for r in lines)
+        numbers = ", ".join(dict.fromkeys(to_text(r.get(P.NUMBER)) or "" for r in lines))
+        what = ("The PoS lines are deleted and their volume returns to the source tranches."
+                if outgoing else "The lines are removed from this tranche (they stay in the PoS sheet).")
+        if QMessageBox.question(self, "Remove certificates",
+                                f"Remove {len(lines)} line(s) of PoS {numbers} ({fmt_number(volume)} MWh) "
+                                f"from tranche {register.tranche_ref(self.current)}?\n\n{what}") != QMessageBox.Yes:
+            return
+        tranche = self.current
+        try:
+            result = transfer.remove_from_tranche(self.state.db, self.state.settings, tranche, lines)
+        except Exception as exc:
+            self.state.discard()
+            QMessageBox.warning(self, "Remove certificates", str(exc))
+            return
+        deleted = False
+        if result.empty and QMessageBox.question(
+                self, "Remove certificates",
+                "The tranche has no PoS lines left. Delete the tranche too?") == QMessageBox.Yes:
+            self.state.db.tranches.rows = [t for t in self.state.db.tranches.rows if t is not tranche]
+            deleted = True
+        if not self.state.save(self):
+            return
+        text = [f"Removed {result.removed} line(s), {fmt_number(result.volume)} MWh."]
+        if result.source_tranches:
+            text.append("Volume returned to: " + ", ".join(result.source_tranches))
+        if result.pos_numbers:
+            text.append("PoS no longer in the register: " + ", ".join(result.pos_numbers)
+                        + ". Generated certificate files are not deleted.")
+        if deleted:
+            text.append("The tranche was deleted.")
+            self.close_editor()
+        elif self.current is not None:
+            self.editor.load(self.current)
+            self.on_editor_opened()
+        QMessageBox.information(self, "Remove certificates", "\n".join(text))
 
     def add_certificates(self) -> None:
         if self.current is None or self.on_add_certificates is None:
@@ -467,7 +560,7 @@ class ContractsTab(SheetTab):
     def __init__(self, state, parent=None):
         super().__init__(state, parent)
         self.plan = PlanPanel()
-        self.plan.setMinimumWidth(380)
+        self.plan.setMinimumWidth(260)
         self.editor_row.addWidget(self.plan)
 
     def on_editor_opened(self) -> None:

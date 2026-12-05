@@ -208,6 +208,21 @@ class SettingsTab(QWidget):
                                                  "of the database and shows a report with times")
         diag.clicked.connect(self.run_diagnostics)
         g.addRow("Self-test:", diag)
+        layout_row = QHBoxLayout()
+        save_layout = button("Save layout", tooltip="Remember window size, panel widths, column widths "
+                                                    "and filters; used at the next start")
+        reset_layout = button("Reset layout", tooltip="Default panel widths, no filters; "
+                                                      "the saved layout is removed")
+        save_layout.clicked.connect(self.save_layout)
+        reset_layout.clicked.connect(self.reset_layout)
+        layout_row.addWidget(save_layout)
+        layout_row.addWidget(reset_layout)
+        layout_row.addStretch(1)
+        self.layout_label = QLabel()
+        self.layout_label.setObjectName("muted")
+        layout_row.addWidget(self.layout_label)
+        g.addRow("Layout:", layout_row)
+        self._show_layout_state()
         layout.addWidget(general)
         layout.addStretch(1)
 
@@ -324,6 +339,24 @@ class SettingsTab(QWidget):
             self.cp_status.setText(f"Loaded {len(state.parties)} counterparties.")
         else:
             self.cp_status.setText("No counterparty list loaded.")
+
+    def _show_layout_state(self) -> None:
+        self.layout_label.setText("saved layout in use" if self.state.settings.get("layout") else "default layout")
+
+    def save_layout(self) -> None:
+        from . import layout
+        self.state.settings["layout"] = layout.capture(self.window())
+        self.state.settings.save()
+        self._show_layout_state()
+        QMessageBox.information(self, "Layout", "Layout and filters saved. They are used at the next start.")
+
+    def reset_layout(self) -> None:
+        from . import layout
+        layout.reset(self.window())
+        if self.state.settings.get("layout"):
+            self.state.settings["layout"] = None
+            self.state.settings.save()
+        self._show_layout_state()
 
     def run_diagnostics(self) -> None:
         from .dialogs import DiagnosticsDialog

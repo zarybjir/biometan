@@ -91,6 +91,7 @@ class MainWindow(QMainWindow):
         self.prediction_tab = PredictionTab(state)
         self.settings_tab = SettingsTab(state, on_theme=self.set_theme)
         self.tranches_tab.on_add_certificates = self.add_certificates
+        self.tranches_tab.on_open_certificate = self.open_certificate
         for title, widget in (("Import", self.import_tab), ("Export", self.export_tab),
                               ("Certificates", self.certificates_tab), ("Tranches", self.tranches_tab),
                               ("Contracts", self.contracts_tab), ("Overview", self.overview_tab),
@@ -110,6 +111,12 @@ class MainWindow(QMainWindow):
         super().showEvent(event)
         if not getattr(self, "_shown", False):
             self._shown = True
+            saved = self.state.settings.get("layout")
+            if saved:
+                from PySide6.QtCore import QTimer
+
+                from . import layout
+                QTimer.singleShot(0, lambda: layout.apply(self, saved))
             if self.state.db is None and self.state.settings.get("database_path"):
                 from PySide6.QtCore import QTimer
                 from PySide6.QtWidgets import QMessageBox
@@ -150,6 +157,11 @@ class MainWindow(QMainWindow):
         """Tranches -> Add certificates: Export with the tranche preset as the target."""
         self.tabs.setCurrentWidget(self.export_tab)
         self.export_tab.preset(contract, tranche_number)
+
+    def open_certificate(self, line: dict) -> None:
+        """Tranches -> double-click in the PoS list: the line in Certificates, detail open."""
+        self.tabs.setCurrentWidget(self.certificates_tab)
+        self.certificates_tab.show_record(line)
 
     def set_theme(self, name: str) -> None:
         apply_theme(QApplication.instance(), name)

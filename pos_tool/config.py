@@ -17,6 +17,7 @@ DEFAULTS: dict = {
     "database_path": "",
     "template_path": str(DEFAULT_TEMPLATE),
     "output_dir": "",
+    "layout": None,                  # Settings > Save layout (window, panels, columns, filters)
     "certificate_archive": "",       # folder with the PoS documents: <year>/<month>/ or <month>/
     "backup_dir": "",
     "keep_backups": 20,

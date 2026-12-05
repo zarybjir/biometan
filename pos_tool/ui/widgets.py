@@ -309,10 +309,14 @@ class SheetTab(QWidget):
         side_layout.setSpacing(10)
         self.side_layout = side_layout
         self.editor: RecordEditor | None = None
-        self.editor_host = QVBoxLayout()
-        self.editor_row = QHBoxLayout()  # subclasses may add panels next to the editor
-        self.editor_row.addLayout(self.editor_host, 1)
-        side_layout.addLayout(self.editor_row, 1)
+        editor_box = QWidget()
+        self.editor_host = QVBoxLayout(editor_box)
+        self.editor_host.setContentsMargins(0, 0, 0, 0)
+        # subclasses may add panels next to the editor; widths adjustable with the splitter bar
+        self.editor_row = QSplitter(Qt.Horizontal)
+        self.editor_row.setChildrenCollapsible(False)
+        self.editor_row.addWidget(editor_box)
+        side_layout.addWidget(self.editor_row, 1)
         buttons = QHBoxLayout()
         self.save_btn = button("Save", primary=True)
         self.refresh_btn = button("Refresh", tooltip="Discard unsaved changes")
@@ -362,7 +366,7 @@ class SheetTab(QWidget):
                 self.editor.build(sheet)
                 if self.current is not None:
                     self.editor.load(self.current)
-        layout_key = (id(sheet), tuple(self.model.columns))
+        layout_key = tuple(self.model.columns)
         if layout_key != getattr(self, "_sized_for", None):   # keep widths on refresh
             self._sized_for = layout_key
             self.table.resizeColumnsToContents()
@@ -500,14 +504,28 @@ class SheetTab(QWidget):
     def after_apply(self, row: dict) -> None:
         """Hook: the edited row is in the sheet, the database is not saved yet."""
 
-    def select_row(self, row: dict) -> None:
+    def select_row(self, row: dict) -> bool:
         for r in range(self.model.rowCount()):
             if self.model.row_at(r) is row:
                 index = self.proxy.mapFromSource(self.model.index(r, 0))
                 if index.isValid():
                     self.table.selectRow(index.row())
                     self.table.scrollTo(index)
-                return
+                    return True
+                return False
+        return False
+
+    def clear_filters(self) -> None:
+        self.filter_bar.search.clear()
+        self.column_filters.clear()
+        self.proxy.set_extra(None)
+
+    def show_record(self, row: dict) -> None:
+        """Select a row (filters hiding it are cleared) and open it in the detail panel."""
+        if not self.select_row(row):
+            self.clear_filters()
+            self.select_row(row)
+        self.open_editor(row, False)
 
     def rows_to_delete(self) -> list[dict]:
         if self.checkable and self.model.checked_rows():

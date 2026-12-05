@@ -59,7 +59,19 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
   smlouvy se odkazy upraví.
 - **Přidání certifikátů do existující tranše**: Export → „Into tranche“ (New tranche / Tranche N).
   Objem se přičte, CI se přepočte váženým průměrem a cena podle smlouvy. Z karty Tranches: detail
-  tranše → seznam certifikátů tranše → „Add certificates“ otevře Export s touto tranší.
+  tranše → „PoS list“ (rozbalí seznam certifikátů na polovinu výšky detailu) → „Add certificates“
+  otevře Export s touto tranší. Dvojklik na řádek seznamu otevře kartu Certificates s detailem
+  řádku (označené jsou všechny řádky stejného PoS; filtry, které by ho skryly, se zruší).
+- **Odebrání certifikátů z tranše**: v „PoS list“ označit řádky → „Remove selected“. U prodejní
+  tranše se odchozí řádky PoS smažou, objem se vrátí do zdrojových (nákupních) řádků
+  (`Following PoS`), sníží se množství tranše, přepočte CI a cena a odstraní se odkazy
+  `Source`/`Destination` bez zbývajících řádků. U nákupní tranše se řádkům jen zruší číslo tranše
+  (nejde u řádků, které už byly převedeny). Prázdnou tranši lze rovnou smazat. Vygenerované soubory
+  certifikátů zůstávají ve výstupní složce.
+- **Rozvržení okna** (Settings → Layout): „Save layout“ uloží velikost okna, šířky panelů, šířky
+  sloupců a filtry (hledání, filtry sloupců, Direction, Show preliminary); použijí se při dalším
+  spuštění. Při zavření se nic neukládá automaticky. „Reset layout“ vrátí výchozí šířky, zruší
+  filtry a smaže uložené rozvržení.
 - **Bez okna konzole**: `run_pos_tool.bat` spustí aplikaci přes `pythonw` a konzoli hned zavře.
   `run_pos_tool.bat console` nechá konzoli otevřenou (hlášky při spouštění, hledání chyb).
 - **Tabulky**: nad každým sloupcem je filtr (`text` obsahuje, `!text` neobsahuje, `=text` rovná se,

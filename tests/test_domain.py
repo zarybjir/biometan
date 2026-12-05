@@ -554,3 +554,35 @@ def test_template_falls_back_to_bundled(tmp_path):
     own.write_bytes(DEFAULT_TEMPLATE.read_bytes())
     s["template_path"] = str(own)
     assert s.template() == own
+
+
+def test_remove_certificates_from_sales_tranche(db_path, settings, parties):
+    db = Database(db_path).load()
+    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+    lines = incoming.lines
+    result = transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
+                               selections=[transfer.Selection(lines[0], 300.0), transfer.Selection(lines[1], 100.0)],
+                               target_contract_number="S-001", issue_date=datetime(2026, 12, 3),
+                               decide=lambda *_: True)
+    sale = result.tranche
+    assert sale[T.QUANTITY] == pytest.approx(400)
+    out = result.new_rows
+    removed = transfer.remove_from_tranche(db, settings, sale, [out[1]])
+    assert removed.removed == 1 and removed.volume == pytest.approx(100)
+    assert sale[T.QUANTITY] == pytest.approx(300) and sale[T.VALUE] == pytest.approx(round(300 * sale[T.UNIT_PRICE], 2))
+    assert lines[1][P.FOLLOWING] in (None, "") and lines[0][P.FOLLOWING] == "CZ20261201"
+    index = transfer.TransferIndex(db)
+    assert index.remaining(lines[1]) == pytest.approx(200) and index.remaining(lines[0]) == pytest.approx(500)
+    assert sale[T.SOURCE] == "B-001#1"          # line 1 of the source tranche still in the tranche
+    removed = transfer.remove_from_tranche(db, settings, sale, [out[0]])
+    assert removed.empty and removed.pos_numbers == ["CZ20261201"]
+    assert not sale[T.SOURCE] and not incoming.tranche[T.DESTINATION]
+    assert transfer.TransferIndex(db).remaining(lines[0]) == pytest.approx(800)
+    # purchase tranche: transferred lines cannot leave it
+    transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
+                      selections=[transfer.Selection(lines[0], 10.0)], target_contract_number="S-001",
+                      issue_date=datetime(2026, 12, 3), decide=lambda *_: True)
+    with pytest.raises(transfer.TransferError):
+        transfer.remove_from_tranche(db, settings, incoming.tranche, [lines[0]])
+    done = transfer.remove_from_tranche(db, settings, incoming.tranche, [lines[1]])
+    assert lines[1][P.TRANCHE] is None and done.removed == 1
