@@ -811,3 +811,20 @@ def test_xml_writer_on_excel_style_sheet(db_path, settings, parties, tmp_path):
     wb = openpyxl.load_workbook(out)                      # parses cleanly
     assert wb["PoS"]["A1"].value == "PoS_Number" and wb["PoS"].max_row == 4
     assert Database(out).load().pos.rows[-1][P.HHV] == 50
+
+
+def test_preliminary_plan_updated_in_place(db_path):
+    db = Database(db_path).load()
+    before = register.tranches_of(db, "S-001", preliminary=True)
+    first, second = before
+    first[T.INVOICE] = "INV-1"
+    ids = [t[T.ID] for t in before]
+    rows = register.save_preliminary_plan(db, "S-001", [
+        register.PlanRow(datetime(2026, 12, 1), 600.0, None),        # December: the second tranche
+        register.PlanRow(datetime(2027, 1, 1), 100.0, -95.0)])       # new month: reuses the first one
+    assert [t[T.ID] for t in rows] == [ids[1], ids[0]]
+    assert rows[0][T.NUMBER] == 1 and rows[0][T.QUANTITY] == 600.0 and rows[0][T.CI] is None
+    assert rows[0][T.UNIT_PRICE] == 150.0                             # no CI: base price, not CI 0
+    assert rows[1][T.NUMBER] == 2 and rows[1][T.INVOICE] == "INV-1"
+    rows = register.save_preliminary_plan(db, "S-001", [register.PlanRow(datetime(2026, 12, 1), 600.0, None)])
+    assert len(register.tranches_of(db, "S-001", preliminary=True)) == 1 and rows[0][T.ID] == ids[1]

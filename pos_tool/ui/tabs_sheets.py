@@ -8,16 +8,18 @@ from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, QRegularExpression, Qt
+from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-    QMessageBox, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QLineEdit, QMessageBox, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
 from .. import certificate, schema
 from ..domain import register, transfer
 from ..domain.counterparties import check_pos_row
 from ..schema import C, P, T
+from ..store import tranche_value
 from ..util import add_months, fmt_month, fmt_number, norm_key, to_float, to_int, to_text
 from .theme import style_table
 from ..domain import missing
@@ -77,7 +79,7 @@ class CertificatesTab(SheetTab):
         def predicate(row):
             key = norm_key(row.get(P.CONTRACT))
             if key not in cache:
-                cache[key] = register.contract_direction(db, row.get(P.CONTRACT))
+                cache[key] = register.direction(register.find_contract(db, row.get(P.CONTRACT)))
             return cache[key] == wanted
         self.proxy.set_extra(predicate)
 
@@ -499,8 +501,7 @@ class TranchesTab(SheetTab):
             return
         price = register.unit_price(contract, values.get(T.CI))
         self.editor.set_value(T.UNIT_PRICE, price)
-        qty = to_float(values.get(T.QUANTITY))
-        self.editor.set_value(T.VALUE, round(qty * price, 2) if qty is not None and price is not None else None)
+        self.editor.set_value(T.VALUE, tranche_value({T.QUANTITY: values.get(T.QUANTITY), T.UNIT_PRICE: price}))
 
     def before_save(self, row: dict, values: dict) -> bool:
         if values.get(T.UNIT_PRICE) is None:
@@ -650,12 +651,10 @@ class PlanPanel(QGroupBox):
         vol.setRange(0, 1e9)
         vol.setDecimals(3)
         vol.setValue(volume or 0.0)
-        ci_box = QDoubleSpinBox()
-        ci_box.setButtonSymbols(QDoubleSpinBox.NoButtons)
+        ci_box = QLineEdit("" if ci is None else f"{ci:.2f}")
         ci_box.setFrame(False)
-        ci_box.setRange(-1000, 1000)
-        ci_box.setDecimals(2)
-        ci_box.setValue(ci if ci is not None else 0.0)
+        ci_box.setPlaceholderText("none")
+        ci_box.setValidator(QRegularExpressionValidator(QRegularExpression(r"^-?\d{0,4}([.,]\d{0,2})?$"), ci_box))
         for widget in (date, vol, ci_box):
             widget.setMinimumWidth(0)
             widget.setObjectName("cellEditor")
@@ -684,11 +683,11 @@ class PlanPanel(QGroupBox):
             date: QDate = self.table.cellWidget(r, 0).date()
             out.append(register.PlanRow(qdate_to_datetime(date).replace(day=1),
                                         self.table.cellWidget(r, 1).value(),
-                                        self.table.cellWidget(r, 2).value()))
+                                        to_float(self.table.cellWidget(r, 2).text())))
         return out
 
     def snapshot(self) -> list[tuple]:
-        return [(p.month, round(p.volume, 3), round(p.ci, 2)) for p in self.rows()]
+        return [(p.month, round(p.volume, 3), None if p.ci is None else round(p.ci, 2)) for p in self.rows()]
 
     def changed(self) -> bool:
         return self.snapshot() != self.loaded

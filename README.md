@@ -40,6 +40,8 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
 - **Cena tranše**: `Price_Base + (CI_Base − CI) × Price_Step`, hodnota `Value = Unit price × Quantity`
   (v Excelu zůstává vzorec).
 - **Předběžné tranše** (`Preliminary = yes`) se číslují za poslední skutečnou tranší smlouvy.
+  Úprava plánu u smlouvy mění existující předběžné tranše na místě (zůstane `Id`, číslo faktury atd.);
+  prázdné CI v plánu znamená tranši bez CI (cena `Price_Base`).
   Skutečná tranše (z exportu, později z importu) nahrazuje první předběžnou. Pokud nesedí objem,
   aplikace se zeptá: *Ano* = nahradit, *Ne* = vložit před ni a předběžné tranše přečíslovat.
 - **Vazba certifikátů**: odchozí řádek PoS má v `Previous PoS` hodnotu `<PoS_Number>#<Line>`,

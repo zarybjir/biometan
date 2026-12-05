@@ -25,6 +25,9 @@ Zadání a popis karet: `README.md`.
   `sqlwriter.py` (ACE). Zálohy, kontrola změn obsahu před uložením.
 - `pos_tool/ooxml.py` – společné pomocné funkce pro XML uvnitř `.xlsx` (buňky, vazby, `calcPr`, zip).
 - `pos_tool/domain/register.py` – smlouvy a tranše: cena podle CI, předběžné tranše, nahrazování.
+  Plán předběžných tranší (`save_preliminary_plan`) upravuje existující řádky na místě (stejný měsíc
+  přednostně), přidává/maže jen rozdíl; prázdné CI zůstává prázdné (cena = `Price_Base`).
+  Hodnota tranše: `store.tranche_value`; přepis odkazů Source/Destination: `register._rewrite_refs`.
 - `pos_tool/domain/transfer.py` – export (převod certifikátů), nepřevedené objemy, číslování PoS.
 - `pos_tool/domain/analytics.py` – Overview a Prediction (pandas).
 - `pos_tool/domain/counterparties.py` – counterparty list (adresy, čísla certifikátů) a kontroly.

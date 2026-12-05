@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, time, timedelta
 from typing import Callable
 
 from ..schema import BUY, NO, SELL, YES, C, P, T
-from ..store import Database
+from ..store import Database, tranche_value
 from ..util import add_months, join_refs, month_start, norm_key, split_refs, to_datetime, to_float, to_int, to_text
 
 
@@ -29,10 +29,6 @@ def direction(contract: dict | None) -> str | None:
     if position == norm_key(SELL):
         return "out"
     return None
-
-
-def contract_direction(db: Database, number) -> str | None:
-    return direction(find_contract(db, number))
 
 
 def unit_price(contract: dict | None, ci) -> float | None:
@@ -113,48 +109,41 @@ def link_tranches(source: dict, destination: dict) -> None:
     add_link(source, T.DESTINATION, tranche_ref(destination))
 
 
-def linked_tranches(db: Database, row: dict, column: str) -> list[dict]:
-    out = []
-    for ref in split_refs(row.get(column)):
-        contract, number = parse_tranche_ref(ref)
-        found = find_tranche(db, contract, number)
-        if found is not None:
-            out.append(found)
-    return out
+def _rewrite_refs(db: Database, new_ref: Callable[[str, int | None], str | None]) -> int:
+    """Rewrite Source/Destination references: new_ref(contract key, number) -> new reference or None
+    (keep). Returns changed cells."""
+    changed = 0
+    for row in db.tranches.rows:
+        for column in (T.SOURCE, T.DESTINATION):
+            refs = split_refs(row.get(column))
+            moved = []
+            for ref in refs:
+                contract, number = parse_tranche_ref(ref)
+                moved.append(new_ref(norm_key(contract), number) or ref)
+            if moved != refs:
+                row[column] = join_refs(moved)
+                changed += 1
+    return changed
 
 
 def rename_contract_refs(db: Database, old, new) -> int:
     """Contract number changed: update Source/Destination references; returns changed cells."""
-    old_key, changed = norm_key(old), 0
-    for row in db.tranches.rows:
-        for column in (T.SOURCE, T.DESTINATION):
-            refs = split_refs(row.get(column))
-            renamed = [f"{to_text(new)}#{n}" if norm_key(c) == old_key else r
-                       for r, (c, n) in ((r, parse_tranche_ref(r)) for r in refs)]
-            if renamed != refs:
-                row[column] = join_refs(renamed)
-                changed += 1
-    return changed
+    old_key = norm_key(old)
+    return _rewrite_refs(db, lambda c, n: tranche_ref({T.CONTRACT: new, T.NUMBER: n}) if c == old_key else None)
 
 
 def rename_tranche(db: Database, old_contract, old_number, new_contract, new_number) -> int:
     """A tranche got another contract or number: move its PoS lines and the Source/Destination
     references with it, so the link (contract + tranche number) is kept. Returns moved PoS lines."""
-    old_c, old_n = norm_key(old_contract), to_int(old_number)
-    if old_c == norm_key(new_contract) and old_n == to_int(new_number):
+    old = (norm_key(old_contract), to_int(old_number))
+    if old == (norm_key(new_contract), to_int(new_number)):
         return 0
     lines = pos_lines_of_tranche(db, old_contract, old_number)
     for line in lines:
         line[P.CONTRACT] = new_contract
         line[P.TRANCHE] = new_number
-    new_ref = f"{to_text(new_contract)}#{to_int(new_number)}"
-    for row in db.tranches.rows:
-        for column in (T.SOURCE, T.DESTINATION):
-            refs = split_refs(row.get(column))
-            moved = [new_ref if (norm_key(c), n) == (old_c, old_n) else r
-                     for r, (c, n) in ((r, parse_tranche_ref(r)) for r in refs)]
-            if moved != refs:
-                row[column] = join_refs(moved)
+    ref = tranche_ref({T.CONTRACT: new_contract, T.NUMBER: new_number})
+    _rewrite_refs(db, lambda c, n: ref if (c, n) == old else None)
     return len(lines)
 
 
@@ -178,7 +167,6 @@ def contract_valid(contract: dict, month: datetime) -> bool:
         return False
     if end is not None:
         # gas day: an end at 06:00 (or midnight) on the 1st belongs to the previous day
-        from datetime import time, timedelta
         last_day = (end - timedelta(hours=6, seconds=1)).date() if end.time() <= time(6) else end.date()
         if end.time() == time(0) and end.day != 1:
             last_day = end.date()            # plain date: inclusive
@@ -247,34 +235,54 @@ def build_tranche(db: Database, contract: dict, number: int, *, month, volume, c
         T.QUANTITY: volume,
         T.CI: ci,
         T.UNIT_PRICE: price,
-        T.VALUE: round(volume * price, 2) if volume is not None and price is not None else None,
         T.PRELIMINARY: YES if preliminary else NO,
         T.POSITION: position_text(contract),
     })
+    update_tranche_value(row)
     return row
 
 
 def save_preliminary_plan(db: Database, contract_number, plan: list[PlanRow]) -> list[dict]:
-    """Replace all preliminary tranches of a contract by the given plan.
-
-    Preliminary tranches are numbered after the last real tranche of the contract.
-    """
+    """Make the preliminary tranches of a contract match the plan (sorted by month, numbered after
+    the last real tranche). Existing preliminary tranches are updated in place (same month first),
+    so their Id and other columns stay; only the surplus is added or removed. Returns the rows."""
     contract = find_contract(db, contract_number)
     if contract is None:
         raise ValueError(f"Contract {contract_number} not found.")
-    key = norm_key(contract_number)
-    db.tranches.rows = [r for r in db.tranches.rows
-                        if not (norm_key(r.get(T.CONTRACT)) == key and is_preliminary(r))]
-    real = [to_int(r.get(T.NUMBER)) or 0 for r in tranches_of(db, contract_number)]
+    existing = tranches_of(db, contract_number, preliminary=True)
+    real = [to_int(r.get(T.NUMBER)) or 0 for r in tranches_of(db, contract_number) if not is_preliminary(r)]
+    items = sorted(plan, key=lambda p: p.month)
+    rows: list[dict | None] = [None] * len(items)
+    free = list(existing)
+    for i, item in enumerate(items):                  # same month first
+        match = next((r for r in free if tranche_month(r) == month_start(item.month)), None)
+        if match is not None:
+            rows[i] = match
+            free.remove(match)
+    for i in range(len(items)):                       # then the rest in order
+        if rows[i] is None and free:
+            rows[i] = free.pop(0)
+    removed = {id(r) for r in free}
+    db.tranches.rows = [r for r in db.tranches.rows if id(r) not in removed]
+    for i, row in enumerate(rows):                    # temporary numbers: no collisions while renumbering
+        if row is not None:
+            rename_tranche(db, contract_number, row.get(T.NUMBER), contract_number, -1 - i)
+            row[T.NUMBER] = -1 - i
     number = max(real, default=0)
-    created = []
-    for item in sorted(plan, key=lambda p: p.month):
+    out = []
+    for i, (item, row) in enumerate(zip(items, rows)):
         number += 1
-        row = build_tranche(db, contract, number, month=item.month, volume=item.volume,
-                            ci=item.ci, preliminary=True)
-        db.tranches.rows.append(row)
-        created.append(row)
-    return created
+        if row is None:
+            row = build_tranche(db, contract, number, month=item.month, volume=item.volume,
+                                ci=item.ci, preliminary=True)
+            db.tranches.rows.append(row)
+        else:
+            rename_tranche(db, contract_number, -1 - i, contract_number, number)
+            row.update({T.NUMBER: number, T.DELIVERY_MONTH: item.month, T.QUANTITY: item.volume,
+                        T.CI: item.ci, T.UNIT_PRICE: unit_price(contract, item.ci)})
+            update_tranche_value(row)
+        out.append(row)
+    return out
 
 
 # decide(preliminary_row, new_volume) -> True = replace the preliminary tranche,
@@ -284,8 +292,7 @@ ReplaceDecision = Callable[[dict, float], bool]
 
 def insert_real_tranche(db: Database, contract: dict, *, month, volume, ci, delivery_date=None,
                         decide: ReplaceDecision | None = None, tolerance: float = 0.001,
-                        entity_name=None, counterparty_name=None,
-                        extra: dict | None = None) -> tuple[dict, str]:
+                        entity_name=None, counterparty_name=None) -> tuple[dict, str]:
     """Add a real tranche under a contract, consuming preliminary tranches in order.
 
     Returns (tranche row, action) where action is 'replaced', 'inserted' or 'appended'.
@@ -313,13 +320,10 @@ def insert_real_tranche(db: Database, contract: dict, *, month, volume, ci, deli
     row = build_tranche(db, contract, number, month=month, volume=volume, ci=ci,
                         preliminary=False, delivery_date=delivery_date,
                         entity_name=entity_name, counterparty_name=counterparty_name)
-    if extra:
-        row.update(extra)
     db.tranches.rows.append(row)
     return row, action
 
 
 def update_tranche_value(row: dict) -> None:
-    qty, price = to_float(row.get(T.QUANTITY)), to_float(row.get(T.UNIT_PRICE))
-    row[T.VALUE] = round(qty * price, 2) if qty is not None and price is not None else None
+    row[T.VALUE] = tranche_value(row)
 

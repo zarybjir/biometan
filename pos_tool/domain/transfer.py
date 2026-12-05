@@ -561,7 +561,8 @@ def remove_from_tranche(db: Database, settings: Settings, tranche: dict, lines: 
             for ref in split_refs(line.get(P.PREVIOUS)):
                 source = by_ref.get(norm_key(ref))
                 if source is not None:
-                    still_sources.add(norm_key(f"{to_text(source.get(P.CONTRACT))}#{to_int(source.get(P.TRANCHE))}"))
+                    still_sources.add(norm_key(register.tranche_ref(
+                        {T.CONTRACT: source.get(P.CONTRACT), T.NUMBER: source.get(P.TRANCHE)})))
         mine = register.tranche_ref(tranche)
         for ref in split_refs(tranche.get(T.SOURCE)):
             if norm_key(ref) in still_sources:
