@@ -390,3 +390,19 @@ def test_tranche_fields_are_choices(window):
     assert shown and all("S-001" in item.text() for item in shown)
     shown[0].setCheckState(Qt.Checked)
     assert picker.selected()[0] == "X#9" and len(picker.selected()) == 2
+
+
+def test_pos_list_keeps_height_when_another_tranche_opens(window):
+    win, _, _ = window
+    tab = win.tranches_tab
+    win.tabs.setCurrentWidget(tab)
+    tab.open_editor(tab.sheet.rows[0], False)
+    tab.certs_toggle.setChecked(True)
+    total = sum(tab.certs_split.sizes())
+    tab.certs_split.setSizes([total // 4, total - total // 4])
+    tab.certs_split.splitterMoved.emit(total // 4, 1)
+    for row in tab.sheet.rows[1:] + tab.sheet.rows[:1]:
+        tab.open_editor(row, False)
+        QApplication.processEvents()
+        assert tab.certs_toggle.isChecked() and tab.certs.isVisible()
+        assert abs(tab.certs_split.sizes()[1] - (total - total // 4)) <= 2

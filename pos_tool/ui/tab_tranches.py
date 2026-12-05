@@ -1,7 +1,7 @@
 """Tranches tab: the Tranches sheet with the PoS list of the open tranche."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QHBoxLayout, QHeaderView, QLabel,
     QMessageBox, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
@@ -105,6 +105,8 @@ class TranchesTab(SheetTab):
         self.certs_split.addWidget(self.certs_box)
         self.certs_split.setStretchFactor(0, 1)
         self.certs_split.setStretchFactor(1, 0)
+        self.certs_sizes: list[int] | None = None     # editor / PoS list heights set by the user
+        self.certs_split.splitterMoved.connect(self._remember_split)
         self.side_layout.insertWidget(0, self.certs_split, 1)
         self._toggle_certs(False)
 
@@ -118,10 +120,22 @@ class TranchesTab(SheetTab):
         self.certs_toggle.setText(("▾ " if expanded else "▸ ") + "PoS list")
         if expanded:
             self.certs_box.setMaximumHeight(16777215)
-            total = sum(self.certs_split.sizes()) or self.certs_split.height()
-            self.certs_split.setSizes([total // 2, total - total // 2])
+            self._restore_split()
         else:
             self.certs_box.setMaximumHeight(self.certs_box.sizeHint().height())
+
+    def _remember_split(self, *_) -> None:
+        if self.certs_toggle.isChecked():
+            self.certs_sizes = self.certs_split.sizes()
+
+    def _restore_split(self) -> None:
+        """The expanded PoS list keeps its height when another tranche is opened (half by default)."""
+        if not self.certs_toggle.isChecked():
+            return
+        total = sum(self.certs_split.sizes()) or self.certs_split.height()
+        share = self.certs_sizes[1] / sum(self.certs_sizes) if self.certs_sizes and sum(self.certs_sizes) else 0.5
+        lower = round(total * share)
+        self.certs_split.setSizes([total - lower, lower])
 
     def on_editor_opened(self) -> None:
         self.certs.setRowCount(0)
@@ -163,6 +177,8 @@ class TranchesTab(SheetTab):
                                      "Only for tranches of sales contracts (issued PoS)")
         self.add_certs_btn.setToolTip("Open Export with this tranche as the target" if outgoing and real else
                                       "Only for real tranches of sales contracts")
+        self._restore_split()
+        QTimer.singleShot(0, self._restore_split)      # again after the new content is laid out
 
     def _open_certificate(self, row: int, _column: int = 0) -> None:
         if self.on_open_certificate is not None and 0 <= row < len(self.cert_lines):
