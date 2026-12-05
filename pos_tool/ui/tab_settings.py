@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (
 
 from ..domain import transfer
 from ..util import clean_path
+from . import layout as window_layout
+from .dialogs import DiagnosticsDialog
 from .state import AppState
 from .widgets import button
 
@@ -354,22 +356,19 @@ class SettingsTab(QWidget):
         self.layout_label.setText("saved layout in use" if self.state.settings.get("layout") else "default layout")
 
     def save_layout(self) -> None:
-        from . import layout
-        self.state.settings["layout"] = layout.capture(self.window())
+        self.state.settings["layout"] = window_layout.capture(self.window())
         self.state.settings.save()
         self._show_layout_state()
         QMessageBox.information(self, "Layout", "Layout and filters saved. They are used at the next start.")
 
     def reset_layout(self) -> None:
-        from . import layout
-        layout.reset(self.window())
+        window_layout.reset(self.window())
         if self.state.settings.get("layout"):
             self.state.settings["layout"] = None
             self.state.settings.save()
         self._show_layout_state()
 
     def run_diagnostics(self) -> None:
-        from .dialogs import DiagnosticsDialog
         DiagnosticsDialog(self.state.settings, self).exec()
 
     def save(self, quiet: bool = False) -> bool:

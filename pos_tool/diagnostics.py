@@ -140,17 +140,17 @@ def run(settings: Settings, progress: Callable[[str], None] | None = None) -> st
                 path, warnings = certificate.generate(pos_lines, test_settings, out)
                 log(f"Certificate (xlsx): OK in {time.perf_counter() - started:.2f} s, {len(warnings)} note(s)")
                 mode = settings.get("pdf_export", "none")
-                for attempt in ("first", "second"):
-                    if not mode or mode == "none":
-                        log("PDF: switched off in Settings")
-                        break
-                    started = time.perf_counter()
-                    try:
-                        certificate.export_pdf(path, mode)
-                        log(f"PDF ({mode}, {attempt}): OK in {time.perf_counter() - started:.2f} s")
-                    except Exception as exc:
-                        log(f"PDF ({mode}, {attempt}): FAILED - {_short(exc)}")
-                        break
+                if not mode or mode == "none":
+                    log("PDF: switched off in Settings")
+                else:
+                    for attempt in ("first", "second"):
+                        started = time.perf_counter()
+                        try:
+                            certificate.export_pdf(path, mode)
+                            log(f"PDF ({mode}, {attempt}): OK in {time.perf_counter() - started:.2f} s")
+                        except Exception as exc:
+                            log(f"PDF ({mode}, {attempt}): FAILED - {_short(exc)}")
+                            break
             except Exception as exc:
                 log(f"Certificate: FAILED - {_short(exc)}")
     except Exception:

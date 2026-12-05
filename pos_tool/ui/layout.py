@@ -11,10 +11,10 @@ from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtWidgets import QSplitter
 
 from .column_filter import ColumnFilterRow
+from .widgets import SheetTab
 
 
 def _sheet_tabs(window) -> list:
-    from .widgets import SheetTab
     return window.findChildren(SheetTab)
 
 

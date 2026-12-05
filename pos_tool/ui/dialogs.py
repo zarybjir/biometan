@@ -1,6 +1,8 @@
 """Dialog asking for information missing when a PoS is issued."""
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QDoubleValidator
 from PySide6.QtWidgets import (
@@ -8,6 +10,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget,
 )
 
+from .. import diagnostics
 from ..domain.missing import CHOICE, NUMBER, Question
 from ..schema import T
 from ..util import fmt_number, to_int, to_text
@@ -133,7 +136,7 @@ class DiagnosticsDialog(QDialog):
         self.resize(820, 520)
         self.settings = settings
         layout = QVBoxLayout(self)
-        intro = QLabel("Tests saving (SQL, Excel), certificate and PDF on a temporary copy of the database. "
+        intro = QLabel("Tests the saving methods, the certificate and PDF on a temporary copy of the database. "
                        "The database itself is not changed. This takes up to a minute.")
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -159,9 +162,6 @@ class DiagnosticsDialog(QDialog):
         QApplication.processEvents()
 
     def run(self) -> None:
-        from pathlib import Path
-
-        from .. import diagnostics
         self.text.clear()
         self.start.setEnabled(False)
         QApplication.setOverrideCursor(Qt.WaitCursor)

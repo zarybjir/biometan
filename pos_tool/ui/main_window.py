@@ -1,12 +1,16 @@
 """Main window with the tab bar."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from concurrent.futures import wait
+
+from PySide6.QtCore import QEventLoop, Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
-    QApplication, QHBoxLayout, QLabel, QMainWindow, QStackedWidget, QTabBar, QVBoxLayout, QWidget,
+    QApplication, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QStackedWidget, QTabBar, QVBoxLayout, QWidget,
 )
 
-from .. import __version__
+from .. import __version__, excel_thread
+from .layout import apply as apply_layout
 from .state import AppState
 from .tab_export import ExportTab
 from .tab_import import ImportTab
@@ -79,6 +83,9 @@ class MainWindow(QMainWindow):
     def __init__(self, state: AppState):
         super().__init__()
         self.state = state
+        self.started_in: float | None = None    # set by __main__ once the window is shown
+        self.excel_state = ""                   # hidden Excel started in the background
+        self._shown = False
         self.setWindowTitle(f"PoS tool {__version__}")
         self.resize(1500, 900)
         self.tabs = NavTabs()
@@ -109,26 +116,18 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
-        if not getattr(self, "_shown", False):
+        if not self._shown:
             self._shown = True
             self._prewarm_excel()
             saved = self.state.settings.get("layout")
             if saved:
-                from PySide6.QtCore import QTimer
-
-                from . import layout
-                QTimer.singleShot(0, lambda: layout.apply(self, saved))
+                QTimer.singleShot(0, lambda: apply_layout(self, saved))
             if self.state.db is None and self.state.settings.get("database_path"):
-                from PySide6.QtCore import QTimer
-                from PySide6.QtWidgets import QMessageBox
                 QTimer.singleShot(0, lambda: QMessageBox.warning(
                     self, "Database not loaded", self.state.load_error or "Unknown error."))
 
     def _prewarm_excel(self) -> None:
         """Start the hidden Excel in the background, so the first save / PDF does not wait for it."""
-        from PySide6.QtCore import QTimer
-
-        from .. import excel_thread
         excel_thread.waiter = _wait_responsive
         settings = self.state.settings
         needed = (str(self.state.db.path).lower().endswith(".xlsb") if self.state.db is not None else False) \
@@ -157,7 +156,6 @@ class MainWindow(QMainWindow):
 
     def _confirm_settings(self) -> bool:
         """Offer to save unsaved settings. Returns False to stay on the Settings tab."""
-        from PySide6.QtWidgets import QMessageBox
         if not self.settings_tab.dirty:
             return True
         answer = QMessageBox.question(
@@ -216,25 +214,20 @@ class MainWindow(QMainWindow):
             text += "  |  " + " ".join(db.warnings)
         if self.state.parties_error:
             text += f"  |  counterparty list: {self.state.parties_error}"
-        if getattr(self, "started_in", None):
+        if self.started_in:
             text += f"  |  app started in {self.started_in:.1f} s"
-        excel = getattr(self, "excel_state", "")
-        if excel:
-            text += f"  |  {excel}"
+        if self.excel_state:
+            text += f"  |  {self.excel_state}"
         self.status.setText(text)
 
 
 def _wait_responsive(future) -> None:
     """Wait for work in the Excel thread; the window keeps painting (no user input meanwhile)."""
-    from PySide6.QtCore import QEventLoop, Qt
-    from PySide6.QtGui import QGuiApplication
-    from PySide6.QtWidgets import QApplication
     app = QApplication.instance()
     if app is None:
         future.result()
         return
     QGuiApplication.setOverrideCursor(Qt.WaitCursor)
-    from concurrent.futures import wait
     try:
         while not future.done():
             app.processEvents(QEventLoop.ExcludeUserInputEvents, 50)

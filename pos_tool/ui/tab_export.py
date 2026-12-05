@@ -241,8 +241,7 @@ class ExportTab(QWidget):
         self.target_tranche.addItem("New tranche", None)
         db, contract = self.state.db, self.target.currentData()
         if db is not None and contract:
-            for row in sorted(register.tranches_of(db, contract, preliminary=False),
-                              key=lambda r: to_int(r.get(T.NUMBER)) or 0):
+            for row in register.tranches_of(db, contract, preliminary=False):     # sorted by number
                 number = to_int(row.get(T.NUMBER))
                 self.target_tranche.addItem(
                     f"Tranche {number} - {fmt_month(register.tranche_month(row)) or 'no month'}, "

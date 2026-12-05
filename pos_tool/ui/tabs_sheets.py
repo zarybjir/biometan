@@ -1,14 +1,11 @@
 """Certificates, Tranches and Contracts tabs (1:1 views of the database sheets)."""
 from __future__ import annotations
 
-import os
-import subprocess
-import sys
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QDate, QItemSelectionModel, QRegularExpression, Qt
-from PySide6.QtGui import QRegularExpressionValidator
+from PySide6.QtCore import QDate, QItemSelectionModel, QRegularExpression, Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QGroupBox,
     QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMessageBox, QSplitter, QTableWidget,
@@ -26,14 +23,10 @@ from .theme import style_table
 from .widgets import SheetTab, attempt, button, month_edit, qdate_to_datetime
 
 
-def open_folder(path: str | Path) -> None:
-    path = str(path)
-    if sys.platform.startswith("win"):
-        os.startfile(path)  # type: ignore[attr-defined]
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", path])
-    else:
-        subprocess.Popen(["xdg-open", path])
+def open_path(path: str | Path) -> None:
+    """Open a file or folder with the program the system uses for it."""
+    if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+        raise OSError(f"No program opened {path}")
 
 
 # ======================================================================= PoS
@@ -171,7 +164,7 @@ class CertificatesTab(SheetTab):
                 return
             path = found[names.index(choice)]
         try:
-            open_folder(path)
+            open_path(path)
         except Exception as exc:
             QMessageBox.warning(self, "Open certificate", f"The file could not be opened:\n{path}\n{exc}")
 
@@ -260,7 +253,7 @@ class CertificatesTab(SheetTab):
     def open_output(self) -> None:
         folder = self.state.settings.get("output_dir")
         if folder and Path(folder).exists():
-            open_folder(folder)
+            open_path(folder)
         else:
             QMessageBox.information(self, "Output folder", "The output folder is not set or does not exist.")
 

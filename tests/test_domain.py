@@ -1,17 +1,24 @@
 from datetime import datetime
+import os
 from pathlib import Path
 import re
+import time
 import zipfile
 
 import openpyxl
+from openpyxl.styles import Font, PatternFill
+from openpyxl.utils import column_index_from_string
 import pytest
 
-from pos_tool import certificate
-from pos_tool.config import Settings
+from pos_tool import archive, certificate, diagnostics, sqlwriter, xmlwriter
+import pos_tool.store as store
+from pos_tool.config import DEFAULT_TEMPLATE, Settings
 from pos_tool.domain import analytics, missing, register, transfer
 from pos_tool.domain.counterparties import CounterpartyList, Party, check_pos_row
-from pos_tool.schema import P, T
+from pos_tool.schema import C, P, T
+from pos_tool.sqlwriter import literal, statements
 from pos_tool.store import ConflictError, Database
+from pos_tool.writers import CellOp, SheetOps
 
 from .fixtures import build
 
@@ -33,6 +40,17 @@ def settings(tmp_path):
 
 
 @pytest.fixture
+def db(db_path):
+    return Database(db_path).load()
+
+
+@pytest.fixture
+def incoming(db, settings):
+    """The incoming tranche of November 2026 of the fixture database."""
+    return transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+
+
+@pytest.fixture
 def parties():
     return CounterpartyList([
         Party("Test Trading s.r.o.", "CEECZ", "Testovaci 1, 100 00 Praha, Czech Republic", "EU-ISCC-Cert-CZ-OWN"),
@@ -42,8 +60,7 @@ def parties():
     ])
 
 
-def test_load_types(db_path):
-    db = Database(db_path).load()
+def test_load_types(db):
     assert len(db.contracts.rows) == 2
     tranche = db.tranches.rows[0]
     assert tranche[T.VALUE] == pytest.approx(131.56 * 1000)
@@ -57,8 +74,7 @@ def test_unit_price_matches_register_example():
     assert register.unit_price(contract, -88.3) == pytest.approx(131.56)
 
 
-def test_preliminary_plan_and_replacement(db_path):
-    db = Database(db_path).load()
+def test_preliminary_plan_and_replacement(db):
     sell = register.find_contract(db, "S-001")
     register.save_preliminary_plan(db, "S-001", [
         register.PlanRow(datetime(2026, 11, 1), 300.0, -90.0),
@@ -79,8 +95,7 @@ def test_preliminary_plan_and_replacement(db_path):
     assert [r[T.NUMBER] for r in register.tranches_of(db, "S-001", preliminary=True)] == [3]
 
 
-def test_transfer_creates_pos_and_tranche(db_path, settings, parties):
-    db = Database(db_path).load()
+def test_transfer_creates_pos_and_tranche(db_path, db, settings, parties):
     month = datetime(2026, 11, 1)
     incoming = transfer.incoming_tranches(db, month, settings)
     assert len(incoming) == 1 and incoming[0].remaining == pytest.approx(1000)
@@ -116,7 +131,6 @@ def test_transfer_creates_pos_and_tranche(db_path, settings, parties):
 
 
 def test_conflict_detection(db_path):
-    import os, time
     db = Database(db_path).load()
     db.pos.rows[0][P.FEEDSTOCK] = "Mine"
     os.utime(db_path, (time.time() + 5, time.time() + 5))   # file touched, data the same (OneDrive, AutoSave)
@@ -132,9 +146,7 @@ def test_conflict_detection(db_path):
         db.save()
 
 
-def test_certificate_fill(db_path, settings, parties, tmp_path):
-    db = Database(db_path).load()
-    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+def test_certificate_fill(db, settings, parties, tmp_path, incoming):
     result = transfer.transfer(
         db, settings, parties, source_tranche=incoming.tranche,
         selections=[transfer.Selection(r, transfer.line_hhv(r, 1.1)) for r in incoming.lines],
@@ -156,16 +168,14 @@ def test_certificate_fill(db_path, settings, parties, tmp_path):
     assert ws["C18"].value == "EU-ISCC-Cert-CZ-OWN"
 
 
-def test_counterparty_check(db_path, parties):
-    db = Database(db_path).load()
+def test_counterparty_check(db, parties):
     row = dict(db.pos.rows[0])
     assert check_pos_row(row, parties) == []
     row[P.CERTIFICATE] = "OTHER"
     assert any("Certificate number differs" in i for i in check_pos_row(row, parties))
 
 
-def test_analytics(db_path):
-    db = Database(db_path).load()
+def test_analytics(db):
     ov = analytics.overview(db, datetime(2026, 1, 1), datetime(2026, 12, 31))
     assert ov.metrics["Incoming volume [MWh]"] == pytest.approx(1000)
     assert ov.metrics["Outgoing volume [MWh]"] == 0
@@ -204,8 +214,7 @@ def test_tolerant_loading(tmp_path):
     assert Database(path).load().contracts.rows[0]["Comment"] == "x"
 
 
-def test_entity_resolution(db_path, settings, parties):
-    db = Database(db_path).load()
+def test_entity_resolution(db, settings, parties):
     sell = register.find_contract(db, "S-001")
     buy = register.find_contract(db, "B-001")
     assert transfer.resolve_entity_code(settings, sell)[0] == "CEECZ"
@@ -228,8 +237,7 @@ def test_entity_resolution(db_path, settings, parties):
     assert result.pos_numbers == ["CZ20261201"]
 
 
-def test_tranche_from_pos(db_path, settings):
-    db = Database(db_path).load()
+def test_tranche_from_pos(db, settings):
     lines = db.pos.rows
     for line in lines:
         line[P.TRANCHE] = None
@@ -248,8 +256,7 @@ def test_tranche_from_pos(db_path, settings):
     assert [t[T.NUMBER] for t in register.tranches_of(db, "B-001", preliminary=True)] == [2]
 
 
-def test_tranche_from_pos_by_contract_and_month(db_path, settings):
-    db = Database(db_path).load()
+def test_tranche_from_pos_by_contract_and_month(db, settings):
     lines = db.pos.rows
     for line in lines:
         line[P.TRANCHE] = None
@@ -282,7 +289,6 @@ def test_save_only_changed_and_clear_gaps(db_path):
 
 
 def test_readers_agree(db_path):
-    import pos_tool.store as store
     fast = Database(db_path).load()
     original = store._read_calamine
     store._read_calamine = lambda path, names: None
@@ -297,8 +303,6 @@ def test_readers_agree(db_path):
 # --------------------------------------------------------------- SQL writer
 def _fake_ace(path, sql):
     """Execute the writer's SQL subset with openpyxl, the way the ACE provider would."""
-    import re
-    from datetime import datetime as dt
     token = re.compile(r"NULL|TRUE|FALSE|#[^#]*#|'(?:[^']|'')*'|-?[0-9.eE+-]+")
 
     def value(text):
@@ -308,7 +312,7 @@ def _fake_ace(path, sql):
             return text == "TRUE"
         if text.startswith("#"):
             body = text.strip("#")
-            return dt.strptime(body, "%Y-%m-%d %H:%M:%S" if " " in body else "%Y-%m-%d")
+            return datetime.strptime(body, "%Y-%m-%d %H:%M:%S" if " " in body else "%Y-%m-%d")
         if text.startswith("'"):
             return text[1:-1].replace("''", "'")
         return float(text) if any(c in text for c in ".eE") else int(text)
@@ -320,8 +324,6 @@ def _fake_ace(path, sql):
 
 
 def _fake_statement(wb, statement, token, value):
-    import re
-    from openpyxl.utils import column_index_from_string
     m = re.match(r"UPDATE \[(.+)\$([A-Z]+)(\d+):[A-Z]+\d+\] SET (.*)$", statement)
     assert m, statement
     ws, first_col, row = wb[m.group(1)], column_index_from_string(m.group(2)), int(m.group(3))
@@ -330,8 +332,6 @@ def _fake_statement(wb, statement, token, value):
 
 
 def test_sql_statements_only_changed_cells():
-    from pos_tool.sqlwriter import literal, statements
-    from pos_tool.writers import CellOp, SheetOps
     plan = SheetOps("PoS", 1, 3, 3, 4, [CellOp(2, 1, 7), CellOp(3, 0, "c"), CellOp(3, 2, 9.5, "A3*2"),
                                         CellOp(4, 0, "d"), CellOp(4, 2, 1, "A4*2", fresh=True)])
     assert statements(plan) == ["UPDATE [PoS$B2:B2] SET F1=7", "UPDATE [PoS$A3:A3] SET F1='c'",
@@ -342,7 +342,6 @@ def test_sql_statements_only_changed_cells():
 
 
 def test_save_with_sql(db_path, monkeypatch):
-    from pos_tool import sqlwriter
     executed = []
     monkeypatch.setattr(sqlwriter, "execute", lambda path, sql: (executed.extend(sql), _fake_ace(path, sql)))
     db = Database(db_path).load()
@@ -364,7 +363,6 @@ def test_save_with_sql(db_path, monkeypatch):
 
 
 def test_sql_failure_restores_file_and_falls_back(db_path, monkeypatch):
-    from pos_tool import sqlwriter
 
     def broken(path, sql):
         _fake_ace(path, ["UPDATE [PoS$A2:C2] SET F1='garbage'"])
@@ -381,7 +379,6 @@ def test_sql_failure_restores_file_and_falls_back(db_path, monkeypatch):
 
 
 def test_sql_delete_moves_rows_up(db_path, monkeypatch):
-    from pos_tool import sqlwriter
     monkeypatch.setattr(sqlwriter, "execute", lambda path, sql: _fake_ace(path, sql))
     wb = openpyxl.load_workbook(db_path)
     ws = wb["Tranches"]
@@ -399,8 +396,7 @@ def test_sql_delete_moves_rows_up(db_path, monkeypatch):
     assert again.tranches.row_numbers == list(range(2, last))
 
 
-def test_transfer_asks_for_missing_information(db_path, settings):
-    db = Database(db_path).load()
+def test_transfer_asks_for_missing_information(db, settings):
     sell = register.find_contract(db, "S-001")
     sell["Entity"] = "Unknown s.r.o."              # entity not in Settings
     settings["entities"]["CEECZ"]["pos_number_pattern"] = ""
@@ -443,9 +439,7 @@ def test_transfer_asks_for_missing_information(db_path, settings):
     assert len(db.pos.rows) == before
 
 
-def test_transfer_accepts_rounded_full_volume(db_path, settings, parties):
-    db = Database(db_path).load()
-    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+def test_transfer_accepts_rounded_full_volume(db, settings, parties, incoming):
     line = incoming.lines[0]
     line[P.HHV] = 497.0299996                      # stored with more decimals than shown
     result = transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
@@ -457,7 +451,6 @@ def test_transfer_accepts_rounded_full_volume(db_path, settings, parties):
 
 
 def test_diagnostics_does_not_touch_database(db_path, settings):
-    from pos_tool import diagnostics
     settings["database_path"] = str(db_path)
     before = db_path.read_bytes()
     report = diagnostics.run(settings)
@@ -466,7 +459,6 @@ def test_diagnostics_does_not_touch_database(db_path, settings):
 
 
 def test_find_certificate_documents(tmp_path):
-    from pos_tool import archive
     root = tmp_path / "archive"
     (root / "2025" / "11").mkdir(parents=True)
     (root / "2026" / "2026-11").mkdir(parents=True)
@@ -488,9 +480,7 @@ def test_find_certificate_documents(tmp_path):
     assert not archive._is_month_folder("2025-11", 11, 2026)
 
 
-def test_transfer_links_tranches_and_adds_to_existing(db_path, settings, parties):
-    db = Database(db_path).load()
-    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+def test_transfer_links_tranches_and_adds_to_existing(db_path, db, settings, parties, incoming):
     lines = incoming.lines
     first = transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
                               selections=[transfer.Selection(lines[0], 300.0)],
@@ -528,7 +518,6 @@ def test_transfer_links_tranches_and_adds_to_existing(db_path, settings, parties
 
 
 def test_template_falls_back_to_bundled(tmp_path):
-    from pos_tool.config import DEFAULT_TEMPLATE
     s = Settings({"template_path": str(tmp_path / "old folder" / "PoS_Template_4.0.xlsx")}, path=tmp_path / "s.json")
     assert s.template() == DEFAULT_TEMPLATE and DEFAULT_TEMPLATE.is_file()
     own = tmp_path / "mine.xlsx"
@@ -537,9 +526,7 @@ def test_template_falls_back_to_bundled(tmp_path):
     assert s.template() == own
 
 
-def test_remove_certificates_from_sales_tranche(db_path, settings, parties):
-    db = Database(db_path).load()
-    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+def test_remove_certificates_from_sales_tranche(db, settings, parties, incoming):
     lines = incoming.lines
     result = transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
                                selections=[transfer.Selection(lines[0], 300.0), transfer.Selection(lines[1], 100.0)],
@@ -576,16 +563,13 @@ def test_remove_certificates_from_sales_tranche(db_path, settings, parties):
         transfer.remove_from_tranche(db, settings, incoming.tranche, [lines[0], lines[1]])
 
 
-def test_remove_whole_purchase_pos(db_path, settings):
-    db = Database(db_path).load()
-    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+def test_remove_whole_purchase_pos(db, settings, incoming):
     done = transfer.remove_from_tranche(db, settings, incoming.tranche, list(incoming.lines))
     assert done.removed == len(incoming.lines) and done.empty
     assert all(r[P.TRANCHE] is None for r in incoming.lines)
 
 
-def test_rename_tranche_moves_pos_lines(db_path):
-    db = Database(db_path).load()
+def test_rename_tranche_moves_pos_lines(db):
     lines = register.pos_lines_of_tranche(db, "B-001", 1)
     assert lines
     for t in db.tranches.rows:
@@ -599,9 +583,7 @@ def test_rename_tranche_moves_pos_lines(db_path):
     assert register.pos_lines_of_tranche(db, "B-009", 5) == lines
 
 
-def test_change_line_quantities(db_path, settings, parties):
-    db = Database(db_path).load()
-    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+def test_change_line_quantities(db, settings, parties, incoming):
     lines = incoming.lines
     result = transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
                                selections=[transfer.Selection(lines[0], 300.0), transfer.Selection(lines[1], 100.0)],
@@ -626,7 +608,6 @@ def test_change_line_quantities(db_path, settings, parties):
 
 
 def test_contract_valid():
-    from pos_tool.schema import C
     c = {C.START: datetime(2026, 1, 1, 6), C.END: datetime(2027, 1, 1, 6)}
     assert register.contract_valid(c, datetime(2026, 1, 1)) and register.contract_valid(c, datetime(2026, 12, 1))
     assert not register.contract_valid(c, datetime(2027, 1, 1)) and not register.contract_valid(c, datetime(2025, 12, 1))
@@ -651,7 +632,6 @@ def test_counterparty_list_from_xlsx(tmp_path):
 # ---------------------------------------------------------------- XML writer (.xlsx)
 def _styled_copy(db_path, tmp_path):
     """The fixture with styles, an auto filter, a date format, an extra sheet and a calc chain."""
-    from openpyxl.styles import Font, PatternFill
     wb = openpyxl.load_workbook(db_path)
     ws = wb["PoS"]
     for col in range(1, ws.max_column + 1):
@@ -696,8 +676,7 @@ def test_xml_writer_used_and_keeps_workbook(db_path, settings, parties, tmp_path
         == pytest.approx(again.tranches.rows[-1][T.QUANTITY] * again.tranches.rows[-1][T.UNIT_PRICE])
 
 
-def test_xml_writer_delete_rows_and_reload(db_path):
-    db = Database(db_path).load()
+def test_xml_writer_delete_rows_and_reload(db_path, db):
     db.pos.rows.pop(0)
     db.tranches.rows.pop(1)
     db.save()
@@ -713,8 +692,7 @@ def test_xml_writer_delete_rows_and_reload(db_path):
     assert Database(db_path).load().pos.rows[0][P.FOLLOWING] == "X1"
 
 
-def test_xml_writer_falls_back_when_open_in_excel(db_path):
-    db = Database(db_path).load()
+def test_xml_writer_falls_back_when_open_in_excel(db_path, db):
     lock = db_path.with_name("~$" + db_path.name)
     lock.write_text("x")
     try:
@@ -726,7 +704,6 @@ def test_xml_writer_falls_back_when_open_in_excel(db_path):
 
 
 def test_xml_writer_refuses_shared_formula_master(db_path, tmp_path):
-    from pos_tool import xmlwriter
     # H2 (Quantity) holds a shared formula used by H3: rewriting only row 2 would break H3
     src = zipfile.ZipFile(db_path)
     sheet_name = "xl/worksheets/sheet2.xml"
@@ -814,8 +791,7 @@ def test_xml_writer_on_excel_style_sheet(db_path, settings, parties, tmp_path):
     assert Database(out).load().pos.rows[-1][P.HHV] == 50
 
 
-def test_preliminary_plan_updated_in_place(db_path):
-    db = Database(db_path).load()
+def test_preliminary_plan_updated_in_place(db):
     before = register.tranches_of(db, "S-001", preliminary=True)
     first, second = before
     first[T.INVOICE] = "INV-1"
@@ -831,9 +807,7 @@ def test_preliminary_plan_updated_in_place(db_path):
     assert len(register.tranches_of(db, "S-001", preliminary=True)) == 1 and rows[0][T.ID] == ids[1]
 
 
-def test_previous_pos_refs_are_compared_loosely(db_path, settings, parties):
-    db = Database(db_path).load()
-    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+def test_previous_pos_refs_are_compared_loosely(db, settings, parties, incoming):
     result = transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
                                selections=[transfer.Selection(incoming.lines[0], 300.0)],
                                target_contract_number="S-001", issue_date=datetime(2026, 12, 3),
@@ -842,9 +816,7 @@ def test_previous_pos_refs_are_compared_loosely(db_path, settings, parties):
     assert transfer.TransferIndex(db, 1.1).remaining(incoming.lines[0]) == pytest.approx(500)
 
 
-def test_quantities_checked_before_any_change(db_path, settings, parties):
-    db = Database(db_path).load()
-    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+def test_quantities_checked_before_any_change(db, settings, parties, incoming):
     source = incoming.lines[0]                                         # 800 MWh
     result = transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
                                selections=[transfer.Selection(source, 700.0)],
@@ -882,8 +854,7 @@ def test_pos_number_pattern_checked_before_changes(db_path, settings, parties):
     assert len(db.tranches.rows) == tranches and not incoming.lines[0][P.FOLLOWING]
 
 
-def test_analytics_with_empty_tranches(db_path):
-    db = Database(db_path).load()
+def test_analytics_with_empty_tranches(db):
     db.tranches.rows = []
     result = analytics.overview(db, datetime(2026, 1, 1), datetime(2026, 12, 1))
     assert result.metrics["Tranches in"] == 0

@@ -18,7 +18,7 @@ SORT_ROLE = Qt.UserRole + 1
 def display(kind: str, value) -> str:
     if is_blank(value):
         return ""
-    if kind in (schema.DATE,):
+    if kind == schema.DATE:
         return fmt_date(value)
     if kind == schema.DATETIME:
         return value.strftime("%d.%m.%Y %H:%M") if isinstance(value, datetime) else str(value)
@@ -26,20 +26,17 @@ def display(kind: str, value) -> str:
         return fmt_month(value)
     if kind == schema.NUMBER:
         number = to_float(value)
-        if number is None:
-            return str(value)
-        text = f"{number:,.4f}".replace(",", " ").rstrip("0").rstrip(".")
-        return text
-    if kind == schema.INT:
-        return str(value)
+        if number is not None:
+            return f"{number:,.4f}".replace(",", " ").rstrip("0").rstrip(".")
     return str(value)
 
 
 def sort_key(kind: str, value):
     if is_blank(value):
-        return float("-inf") if kind != schema.TEXT and kind != schema.BOOL_TEXT else ""
+        return "" if kind in (schema.TEXT, schema.BOOL_TEXT) else float("-inf")
     if kind in (schema.NUMBER, schema.INT):
-        return to_float(value) if to_float(value) is not None else float("-inf")
+        number = to_float(value)
+        return float("-inf") if number is None else number
     if kind in (schema.DATE, schema.DATETIME, schema.MONTH):
         return value.timestamp() if isinstance(value, datetime) else float("-inf")
     return str(value).casefold()

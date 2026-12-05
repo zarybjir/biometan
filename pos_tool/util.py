@@ -24,13 +24,8 @@ def yes_no(value) -> bool | None:
 
 
 def is_blank(value) -> bool:
-    if value is None:
-        return True
-    if isinstance(value, float) and math.isnan(value):
-        return True
-    if isinstance(value, str) and value.strip() == "":
-        return True
-    return False
+    return (value is None or (isinstance(value, float) and math.isnan(value))
+            or (isinstance(value, str) and not value.strip()))
 
 
 _DOT_THOUSANDS = re.compile(r"^[+-]?\d{1,3}(\.\d{3}){2,}$")
@@ -71,9 +66,7 @@ def to_text(value) -> str | None:
         return None
     if isinstance(value, float) and value.is_integer():
         return str(int(value))
-    if isinstance(value, datetime):
-        return value.strftime("%d.%m.%Y")
-    if isinstance(value, date):
+    if isinstance(value, date):              # datetime too
         return value.strftime("%d.%m.%Y")
     return str(value).strip()
 
@@ -133,8 +126,7 @@ def fmt_number(value, decimals: int = 3) -> str:
     number = to_float(value)
     if number is None:
         return ""
-    text = f"{number:,.{decimals}f}".replace(",", " ")
-    return text
+    return f"{number:,.{decimals}f}".replace(",", " ")
 
 
 _SPACES = re.compile(r"\s+")

@@ -25,7 +25,8 @@ def log_error(text: str) -> Path | None:
 def _excepthook(kind, value, tb) -> None:
     """Unhandled errors in the running app: log and show, keep the app open."""
     text = "".join(traceback.format_exception(kind, value, tb))
-    sys.__stderr__ and sys.__stderr__.write(text)
+    if sys.__stderr__:
+        sys.__stderr__.write(text)
     path = log_error(text)
     try:
         from PySide6.QtWidgets import QApplication, QMessageBox
