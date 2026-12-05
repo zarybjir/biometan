@@ -20,8 +20,15 @@ from .column_filter import ColumnFilterRow, hide_rows, install_check_area_widget
 from .dialogs import asker, replace_decision
 from .widgets import attempt, button, date_edit, month_edit, qdate_to_datetime
 
-LINE_COLUMNS = ["", "PoS", "Line", "Feedstock", "Dispatch date", "CI", "LHV [MWh]", "HHV [MWh]",
+LINE_COLUMNS = ["", "PoS", "Batch", "Line", "Feedstock", "Dispatch date", "CI", "LHV [MWh]", "HHV [MWh]",
                 "Available HHV", "Transfer HHV"]
+FEEDSTOCK_COL = LINE_COLUMNS.index("Feedstock")
+TRANSFER_COL = LINE_COLUMNS.index("Transfer HHV")
+
+
+def batch_label(row: dict) -> str:
+    """PoS number with its batch, always shown in Export (one document can hold several batches)."""
+    return f"{to_text(row.get(P.NUMBER)) or ''} (batch {transfer.batch_of(row)})"
 
 
 def num_item(value, decimals=3) -> QTableWidgetItem:
@@ -72,7 +79,7 @@ class ExportTab(QWidget):
         mid_layout.setContentsMargins(0, 0, 0, 0)
         self.lines = QTableWidget(0, len(LINE_COLUMNS))
         self.lines.setHorizontalHeaderLabels(LINE_COLUMNS)
-        for col in (2, 5, 6, 7, 8, 9):
+        for col in (2, 3, 6, 7, 8, 9, TRANSFER_COL):
             self.lines.horizontalHeaderItem(col).setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.lines.verticalHeader().setVisible(False)
         self.lines.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -84,7 +91,7 @@ class ExportTab(QWidget):
         self.lines.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         self.lines.horizontalHeader().setStretchLastSection(True)
         self.lines.itemChanged.connect(self.on_check_changed)
-        self.line_filters = ColumnFilterRow(self.lines, skip={0, 9})
+        self.line_filters = ColumnFilterRow(self.lines, skip={0, TRANSFER_COL})
         self.line_filters.changed.connect(self.apply_line_filters)
         install_check_area_widget(self.lines)
         self.lines.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -206,7 +213,7 @@ class ExportTab(QWidget):
                 remaining = sum(index.remaining(r) for r in lines)
                 feedstocks = sorted({to_text(r.get(P.FEEDSTOCK)) or "" for r in lines} - {""})
                 child = QTreeWidgetItem([
-                    transfer.pos_label(lines[0]), ", ".join(feedstocks), "", "",
+                    batch_label(lines[0]), ", ".join(feedstocks), "", "",
                     fmt_number(total), fmt_number(remaining)])
                 child.setToolTip(0, f"{len(lines)} line(s)")
                 for col in (3, 4, 5):
@@ -325,14 +332,15 @@ class ExportTab(QWidget):
             check.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable)
             check.setCheckState(Qt.Unchecked)
             self.lines.setItem(r, 0, check)
-            self.lines.setItem(r, 1, QTableWidgetItem(transfer.pos_label(line)))
-            self.lines.setItem(r, 2, num_item(to_int(line.get(P.LINE)), 0))
-            self.lines.setItem(r, 3, QTableWidgetItem(to_text(line.get(P.FEEDSTOCK)) or ""))
-            self.lines.setItem(r, 4, QTableWidgetItem(to_text(line.get(P.DISPATCH_DATE)) or ""))
-            self.lines.setItem(r, 5, num_item(line.get(P.CI), 2))
-            self.lines.setItem(r, 6, num_item(line.get(P.LHV)))
-            self.lines.setItem(r, 7, num_item(transfer.line_hhv(line, index.default_coefficient)))
-            self.lines.setItem(r, 8, num_item(available))
+            self.lines.setItem(r, 1, QTableWidgetItem(to_text(line.get(P.NUMBER)) or ""))
+            self.lines.setItem(r, 2, num_item(transfer.batch_of(line), 0))
+            self.lines.setItem(r, 3, num_item(to_int(line.get(P.LINE)), 0))
+            self.lines.setItem(r, 4, QTableWidgetItem(to_text(line.get(P.FEEDSTOCK)) or ""))
+            self.lines.setItem(r, 5, QTableWidgetItem(to_text(line.get(P.DISPATCH_DATE)) or ""))
+            self.lines.setItem(r, 6, num_item(line.get(P.CI), 2))
+            self.lines.setItem(r, 7, num_item(line.get(P.LHV)))
+            self.lines.setItem(r, 8, num_item(transfer.line_hhv(line, index.default_coefficient)))
+            self.lines.setItem(r, 9, num_item(available))
             spin = QDoubleSpinBox()
             spin.setButtonSymbols(QDoubleSpinBox.NoButtons)
             spin.setFrame(False)
@@ -343,12 +351,12 @@ class ExportTab(QWidget):
             spin.setValue(0)
             spin.setEnabled(False)
             spin.valueChanged.connect(self.update_sum)
-            self.lines.setCellWidget(r, 9, spin)
+            self.lines.setCellWidget(r, TRANSFER_COL, spin)
         self.lines.blockSignals(False)
         self.apply_line_filters()
         self.lines.resizeColumnsToContents()
-        self.lines.setColumnWidth(3, min(max(self.lines.columnWidth(3), 120), 220))
-        self.lines.setColumnWidth(9, 120)
+        self.lines.setColumnWidth(FEEDSTOCK_COL, min(max(self.lines.columnWidth(FEEDSTOCK_COL), 120), 220))
+        self.lines.setColumnWidth(TRANSFER_COL, 120)
 
         contract = t.contract or {}
         self.details["Contract"].setText(to_text(t.tranche.get(T.CONTRACT)) or "")
@@ -371,7 +379,7 @@ class ExportTab(QWidget):
     def on_check_changed(self, item: QTableWidgetItem) -> None:
         if item.column() != 0:
             return
-        spin: QDoubleSpinBox = self.lines.cellWidget(item.row(), 9)
+        spin: QDoubleSpinBox = self.lines.cellWidget(item.row(), TRANSFER_COL)
         if spin is None:
             return
         checked = item.checkState() == Qt.Checked
@@ -419,7 +427,7 @@ class ExportTab(QWidget):
         out = []
         for r, line in enumerate(self.line_rows):
             if self.lines.item(r, 0).checkState() == Qt.Checked:     # 0 too: the line stays in the PoS
-                out.append(transfer.Selection(line, self.lines.cellWidget(r, 9).value()))
+                out.append(transfer.Selection(line, self.lines.cellWidget(r, TRANSFER_COL).value()))
         return out
 
     def update_sum(self, *_) -> None:

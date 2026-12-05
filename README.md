@@ -71,7 +71,8 @@ celé: s chybným vzorem čísla PoS se neuloží nic.
   nabídne i mimo platnost s poznámkou „not valid in this month“.
 - **PoS = číslo + batch**: jeden PoS je dán dvojicí `PoS_Number` + `Batch` (prázdný batch = 1).
   Když dodavatel pošle jeden dokument s jedním číslem a v něm více PoS, odliší se číslem batch.
-  V Exportu je každý batch samostatný PoS („LV-001 (batch 2)“), převádí se zvlášť a vznikne z něj
+  V Exportu je každý batch samostatný PoS („LV-001 (batch 2)“; v seznamu PoS u tranše je batch vždy,
+  v tabulce řádků sloupec `Batch`), převádí se zvlášť a vznikne z něj
   samostatný odchozí PoS. Odchozí PoS mají vždy batch 1 (posílají se po jednom).
 - **Víceřádkový PoS v Exportu**: PoS se převádí vždy celý. Zaškrtnutí jednoho řádku zaškrtne
   i ostatní řádky téhož PoS (stejně odškrtnutí). Převáděný objem lze nastavit u každého řádku zvlášť,

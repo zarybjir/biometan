@@ -14,6 +14,7 @@ from pos_tool.config import Settings  # noqa: E402
 from pos_tool.store import Database  # noqa: E402
 from pos_tool.ui.main_window import MainWindow  # noqa: E402
 from pos_tool.ui.state import AppState  # noqa: E402
+from pos_tool.ui.tab_export import TRANSFER_COL  # noqa: E402
 
 from pos_tool.ui.dialogs import MissingInfoDialog  # noqa: E402
 
@@ -111,7 +112,7 @@ def test_export_tranche_expands_to_pos(window):
     tab.month.setDate(QDate(2026, 11, 1))
     tab.load()
     top = tab.tree.topLevelItem(0)
-    assert top.childCount() == 1 and top.child(0).text(0) == "LV-TEST-001"
+    assert top.childCount() == 1 and top.child(0).text(0) == "LV-TEST-001 (batch 1)"
     top.setExpanded(True)
     tab.tree.setCurrentItem(top.child(0))
     assert tab.current is not None and tab.pos_filter == "lv-test-001#b1"
@@ -145,7 +146,7 @@ def test_check_marked_area_and_column_filters(window):
     rect = export.lines.visualRect(export.lines.model().index(1, 0))
     QTest.mouseClick(export.lines.viewport(), Qt.LeftButton, Qt.NoModifier, rect.center())
     assert len(export.selections()) == 2
-    export.apply_line_filters({3: "manure"})
+    export.apply_line_filters({4: "manure"})          # Feedstock
     assert [export.lines.isRowHidden(r) for r in range(2)] == [False, True]
 
 
@@ -167,7 +168,7 @@ def test_tranche_certificates_and_add(window):
     export.load()
     export.tree.setCurrentItem(export.tree.topLevelItem(0))
     export.lines.item(0, 0).setCheckState(Qt.Checked)
-    export.lines.cellWidget(1, 9).setValue(0.0)             # the second line later
+    export.lines.cellWidget(1, TRANSFER_COL).setValue(0.0)             # the second line later
     export.run_transfer()                                   # creates sales tranche 1 of S-001
     saved = Database(db).load()
     sale = next(t for t in saved.tranches.rows if t["Contract number"] == "S-001" and t["Preliminary"] == "no")
@@ -433,7 +434,7 @@ def test_export_checks_whole_pos(window):
     assert tab.lines.rowCount() == 2
     tab.lines.item(0, 0).setCheckState(Qt.Checked)             # one line checks the whole PoS
     assert all(tab.lines.item(r, 0).checkState() == Qt.Checked for r in range(2))
-    tab.lines.cellWidget(1, 9).setValue(0.0)                   # nothing from the second line
+    tab.lines.cellWidget(1, TRANSFER_COL).setValue(0.0)                   # nothing from the second line
     assert [s.hhv for s in tab.selections()][1] == 0.0
     tab.issue_date.setDate(QDate(2026, 12, 3))
     tab.run_transfer()
@@ -442,7 +443,7 @@ def test_export_checks_whole_pos(window):
     # the second line still has volume: the PoS stays in the list with both lines
     tab.tree.setCurrentItem(tab.tree.topLevelItem(0))
     assert tab.lines.rowCount() == 2
-    assert not tab.lines.cellWidget(0, 9).isEnabled()
+    assert not tab.lines.cellWidget(0, TRANSFER_COL).isEnabled()
     tab.lines.item(0, 0).setCheckState(Qt.Unchecked)
     assert tab.lines.item(1, 0).checkState() == Qt.Unchecked
 
@@ -457,7 +458,8 @@ def test_export_batches_are_separate_pos(window):
     tab.month.setDate(QDate(2026, 11, 1))
     tab.load()
     top = tab.tree.topLevelItem(0)
-    assert [top.child(i).text(0) for i in range(top.childCount())] == ["LV-TEST-001", "LV-TEST-001 (batch 2)"]
+    assert [top.child(i).text(0) for i in range(top.childCount())] == ["LV-TEST-001 (batch 1)", "LV-TEST-001 (batch 2)"]
     tab.tree.setCurrentItem(top)
+    assert [tab.lines.item(r, 2).text() for r in range(2)] == ["1", "2"]      # Batch column
     tab.lines.item(0, 0).setCheckState(Qt.Checked)
     assert tab.lines.item(1, 0).checkState() == Qt.Unchecked     # another batch = another PoS
