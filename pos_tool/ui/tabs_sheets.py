@@ -384,7 +384,7 @@ class TranchesTab(SheetTab):
         volume = sum(transfer.line_hhv(r) for r in lines)
         numbers = ", ".join(dict.fromkeys(to_text(r.get(P.NUMBER)) or "" for r in lines))
         what = ("A PoS is not split: a PoS with all lines selected is deleted, lines of a PoS with other "
-                "lines left stay with zero quantity (Sn and CI unchanged). The volume returns to the "
+                "lines with quantity left stay with zero quantity (Sn and CI unchanged). The volume returns to the "
                 "source tranches." if outgoing else
                 "Whole PoS only. The lines are removed from this tranche (they stay in the PoS sheet).")
         if QMessageBox.question(self, "Remove certificates",

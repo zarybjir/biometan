@@ -468,7 +468,8 @@ def tranche_ci(lines: list[dict], coefficient: float) -> float | None:
 def remove_from_tranche(db: Database, settings: Settings, tranche: dict, lines: list[dict]) -> RemoveResult:
     """Take PoS lines out of a tranche. A PoS is never split:
 
-    Sales tranche: when all lines of a PoS are chosen, the PoS lines are deleted. When only some
+    Sales tranche: when all lines of a PoS are chosen (or the other lines already have zero
+    quantity), the PoS is deleted as a whole. When only some
     lines of a multi-line PoS are chosen, these lines stay in the PoS with zero quantity
     (Sn, emissions and CI of the PoS do not change). Either way the incoming lines they came from
     get the volume back; Following PoS loses the number only when the PoS no longer exists, and
@@ -492,6 +493,14 @@ def remove_from_tranche(db: Database, settings: Settings, tranche: dict, lines: 
     returned: list[str] = []
     zeroed = 0
     if outgoing:
+        # lines left from an earlier removal have zero quantity: when only those would stay,
+        # the PoS ends as a whole
+        for pos_key in list(partial):
+            others = [r for r in in_tranche if id(r) not in chosen_ids and norm_key(r.get(P.NUMBER)) == pos_key]
+            if all(line_hhv(r, coefficient) <= EPS for r in others):
+                partial.discard(pos_key)
+                chosen += others
+                chosen_ids.update(id(r) for r in others)
         by_ref = {norm_key(line_ref(r)): r for r in db.pos.rows}
         delete = [r for r in chosen if norm_key(r.get(P.NUMBER)) not in partial]
         keep = [r for r in chosen if norm_key(r.get(P.NUMBER)) in partial]

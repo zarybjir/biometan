@@ -579,8 +579,8 @@ def test_remove_certificates_from_sales_tranche(db_path, settings, parties):
     index = transfer.TransferIndex(db)
     assert index.remaining(lines[1]) == pytest.approx(200) and index.remaining(lines[0]) == pytest.approx(500)
     assert sale[T.SOURCE] == "B-001#1"
-    # all lines of the PoS: the PoS is deleted
-    removed = transfer.remove_from_tranche(db, settings, sale, [out[0], out[1]])
+    # the last line with quantity: the PoS ends as a whole (the zero line goes too)
+    removed = transfer.remove_from_tranche(db, settings, sale, [out[0]])
     assert removed.empty and removed.pos_numbers == ["CZ20261201"] and removed.removed == 2
     assert not lines[0][P.FOLLOWING] and not lines[1][P.FOLLOWING]
     assert not sale[T.SOURCE] and not incoming.tranche[T.DESTINATION]
