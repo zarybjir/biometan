@@ -340,6 +340,8 @@ class TranchesTab(SheetTab):
                         return False
                     if answer == QMessageBox.Yes:
                         register.rename_tranche(self.state.db, old_c, old_n, new_c, new_n)
+                # links of other tranches follow the tranche in any case (before the reverse links below)
+                register.rename_tranche_refs(self.state.db, old_c, old_n, new_c, new_n)
         # the tranches added to / taken out of Source and Destination get the reverse link
         ref = register.tranche_ref(values)
         for column in (T.SOURCE, T.DESTINATION):

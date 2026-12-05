@@ -26,6 +26,11 @@ def _bytes(text: str) -> QByteArray:
     return QByteArray.fromHex(text.encode())
 
 
+def _headers(row: ColumnFilterRow) -> list[str]:
+    model = row.view.model()
+    return [str(model.headerData(c, Qt.Horizontal) or "") for c in range(model.columnCount())]
+
+
 def capture(window) -> dict:
     data: dict = {
         "window": _hex(window.saveGeometry()),
@@ -33,6 +38,8 @@ def capture(window) -> dict:
         "splitters": [[s.objectName() or s.parent().__class__.__name__, _hex(s.saveState())]
                       for s in window.findChildren(QSplitter)],
         "column_filters": [row.conditions() for row in window.findChildren(ColumnFilterRow)],
+        # headers at the time of saving: filters follow their column when columns are added or moved
+        "column_filter_headers": [_headers(row) for row in window.findChildren(ColumnFilterRow)],
         "tabs": {},
     }
     for tab in _sheet_tabs(window):
@@ -80,9 +87,15 @@ def apply(window, data: dict) -> None:
         name, state = saved
         if name == (splitter.objectName() or splitter.parent().__class__.__name__):
             splitter.restoreState(_bytes(state))
-    for row, conditions in zip(window.findChildren(ColumnFilterRow), data.get("column_filters", [])):
+    rows = window.findChildren(ColumnFilterRow)
+    saved_headers = data.get("column_filter_headers") or [None] * len(rows)
+    for row, conditions, headers in zip(rows, data.get("column_filters", []), saved_headers):
+        conditions = {str(k): v for k, v in conditions.items()}
+        if headers is not None:       # by header text; a filter of a column that is gone is dropped
+            by_name = {headers[int(k)]: v for k, v in conditions.items() if int(k) < len(headers)}
+            conditions = {str(i): by_name[name] for i, name in enumerate(_headers(row)) if name in by_name}
         for column, edit in row.edits.items():
-            edit.setText(conditions.get(str(column), conditions.get(column, "")))
+            edit.setText(conditions.get(str(column), ""))
         row.changed.emit(row.conditions())
 
 

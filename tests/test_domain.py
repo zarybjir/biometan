@@ -1014,3 +1014,50 @@ def test_deliveries_by_contract(db):
     assert list(real["Contract"]) == ["Total"] and "Direction" not in real.columns      # preliminary only
     value = analytics.deliveries_by_contract(db, datetime(2026, 11, 1), datetime(2026, 11, 1), "in", measure="value")
     assert value.loc[0, "11/2026"] == pytest.approx(db.tranches.rows[0][T.VALUE])
+
+
+def test_rounding_half_away_from_zero_like_excel():
+    contract = {"Price_Base": 100.0, "Price_Step": 1.0, "CI_Base": -80.0}
+    pricing = register.Pricing(ci_decimals=1, slider_decimals=1, price_decimals=2)
+    assert register.unit_price(contract, -88.25, pricing) == pytest.approx(108.3)
+    assert register.unit_price(contract, -88.35, pricing) == pytest.approx(108.4)
+    assert register.weighted_ci([(-88.125, 1)]) == pytest.approx(-88.13)
+
+
+def test_pos_with_no_volume_is_not_issued(db, settings, parties, incoming):
+    lines = incoming.lines
+    lines[1][P.BATCH], lines[1][P.LINE] = 2, 1
+    result = transfer.transfer(
+        db, settings, parties, source_tranche=incoming.tranche,
+        selections=[transfer.Selection(lines[0], 100.0), transfer.Selection(lines[1], 0.0)],
+        target_contract_number="S-001", issue_date=datetime(2026, 12, 3), decide=lambda *_: True)
+    assert len(result.pos_numbers) == 1 and len(result.new_rows) == 1
+    assert not lines[1].get(P.FOLLOWING)
+
+
+def test_removing_a_line_keeps_following_of_older_pos_number_refs(db, settings, parties, incoming):
+    lines = incoming.lines
+    result = transfer.transfer(
+        db, settings, parties, source_tranche=incoming.tranche,
+        selections=[transfer.Selection(lines[0], 300.0), transfer.Selection(lines[1], 100.0)],
+        target_contract_number="S-001", issue_date=datetime(2026, 12, 3), decide=lambda *_: True)
+    for row in result.new_rows:                       # as written by hand before: PoS number only
+        row[P.PREVIOUS] = "LV-TEST-001"
+    removed = transfer.remove_from_tranche(db, settings, result.tranche, result.new_rows[:1])
+    assert removed.zeroed == 1                        # the PoS stays (one line with quantity)
+    assert all(result.pos_numbers[0] in (r.get(P.FOLLOWING) or "") for r in lines)
+
+
+def test_tranche_refs_follow_a_renumbered_tranche(db):
+    sale = register.tranches_of(db, "S-001")[0]
+    register.link_tranches(db.tranches.rows[0], sale)
+    old_ref = register.tranche_ref(sale)
+    register.rename_tranche_refs(db, "S-001", sale[T.NUMBER], "S-001", 9)
+    assert db.tranches.rows[0][T.DESTINATION] == "S-001#9" and old_ref == "S-001#1"
+
+
+def test_number_in_file_name_not_part_of_longer_number():
+    assert not archive.name_contains("S-12 Gasco", "S-1")
+    assert archive.name_contains("Invoice FV-2026-015", "FV 2026 015")
+    assert archive.name_contains("LV-001 2026", "LV-001")
+    assert not archive.name_contains("x12345", "2345")

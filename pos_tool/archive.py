@@ -79,13 +79,27 @@ def candidate_folders(root: Path, months: list[datetime]) -> list[Path]:
     return unique
 
 
-def _files_for(folder: Path, number: str, recursive: bool) -> list[Path]:
+def name_contains(name: str, number: str) -> bool:
+    """``number`` in a file name; spaces, dashes, dots, slashes and underscores are ignored, but the
+    number is not a part of a longer number: 'S-1' is not found in 'S-12 Gasco', 'FV 2026 015' is
+    found in 'Invoice FV-2026-015' and 'LV-001' in 'LV-001 2026'."""
     wanted = _loose(number)
+    if not wanted:
+        return False
+    pattern = r"[\s_\-./]*".join(re.escape(ch) for ch in wanted)
+    if wanted[0].isdigit():
+        pattern = r"(?<!\d)" + pattern
+    if wanted[-1].isdigit():
+        pattern += r"(?!\d)"
+    return re.search(pattern, name.casefold()) is not None
+
+
+def _files_for(folder: Path, number: str, recursive: bool) -> list[Path]:
     pattern = folder.rglob("*") if recursive else folder.iterdir()
     found = []
     try:
         for path in pattern:
-            if path.is_file() and path.suffix.lower() in DOCUMENT_SUFFIXES and wanted in _loose(path.stem):
+            if path.is_file() and path.suffix.lower() in DOCUMENT_SUFFIXES and name_contains(path.stem, number):
                 found.append(path)
     except OSError:
         pass

@@ -511,3 +511,30 @@ def test_edit_pos_line_recalculates_tranche_when_confirmed(window, monkeypatch):
     tab.editor.set_value("Feedstock", "Other")              # nothing that matters for the tranche
     tab.save_current()
     assert not asked
+
+
+def test_choice_field_drops_extra_value_of_previous_record(window):
+    win, _, _ = window
+    tab = win.tranches_tab
+    rows = [r for r in tab.sheet.rows if r is not None]
+    rows[0]["Position"] = "purchase"
+    tab.open_editor(rows[0], False)
+    combo = tab.editor.fields["Position"]
+    assert combo.findText("purchase") >= 0
+    tab.open_editor(rows[1], False)
+    assert combo.findText("purchase") < 0 and combo.count() == 3
+
+
+def test_saved_column_filters_follow_header_names(window):
+    from pos_tool.ui import layout
+    from pos_tool.ui.column_filter import ColumnFilterRow
+    win, _, _ = window
+    data = layout.capture(win)
+    rows = win.findChildren(ColumnFilterRow)
+    i = rows.index(win.export_tab.line_filters)
+    headers = data["column_filter_headers"][i]
+    old = [h for h in headers if h != "Batch"]          # saved before the Batch column existed
+    data["column_filter_headers"][i] = old
+    data["column_filters"][i] = {str(old.index("Line")): ">1"}
+    layout.apply(win, data)
+    assert win.export_tab.line_filters.conditions() == {headers.index("Line"): ">1"}

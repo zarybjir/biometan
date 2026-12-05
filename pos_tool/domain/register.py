@@ -8,7 +8,9 @@ from typing import Callable
 from ..schema import BUY, NO, SELL, YES, C, P, T
 from ..sheet import tranche_value
 from ..store import Database
-from ..util import add_months, join_refs, month_start, norm_key, split_refs, to_datetime, to_float, to_int, to_text
+from ..util import (
+    add_months, join_refs, month_start, norm_key, round_half_up, split_refs, to_datetime, to_float, to_int, to_text,
+)
 
 
 # ---------------------------------------------------------------- contracts
@@ -58,9 +60,9 @@ def unit_price(contract: dict | None, ci, pricing: Pricing) -> float | None:
     ci_base = to_float(contract.get(C.CI_BASE))
     step = to_float(contract.get(C.PRICE_STEP)) or 0.0
     if ci_value is None or ci_base is None:
-        return round(base, pricing.price_decimals)
-    slider = round((ci_base - round(ci_value, pricing.ci_decimals)) * step, pricing.slider_decimals)
-    return round(base + slider, pricing.price_decimals)
+        return round_half_up(base, pricing.price_decimals)
+    slider = round_half_up((ci_base - round_half_up(ci_value, pricing.ci_decimals)) * step, pricing.slider_decimals)
+    return round_half_up(base + slider, pricing.price_decimals)
 
 
 def weighted_ci(pairs, digits: int | None = 2) -> float | None:
@@ -70,7 +72,7 @@ def weighted_ci(pairs, digits: int | None = 2) -> float | None:
     if not known or not total:
         return None
     value = sum(ci * w for ci, w in known) / total
-    return round(value, digits) if digits is not None else value
+    return round_half_up(value, digits) if digits is not None else value
 
 
 def ci_out_of_range(contract: dict | None, ci) -> bool:
@@ -182,6 +184,15 @@ def rename_contract_refs(db: Database, old, new) -> int:
     return _rewrite_refs(db, lambda c, n: tranche_ref({T.CONTRACT: new, T.NUMBER: n}) if c == old_key else None)
 
 
+def rename_tranche_refs(db: Database, old_contract, old_number, new_contract, new_number) -> int:
+    """A tranche got another contract or number: Source/Destination references to it follow."""
+    old = (norm_key(old_contract), to_int(old_number))
+    if old == (norm_key(new_contract), to_int(new_number)):
+        return 0
+    ref = tranche_ref({T.CONTRACT: new_contract, T.NUMBER: new_number})
+    return _rewrite_refs(db, lambda c, n: ref if (c, n) == old else None)
+
+
 def rename_tranche(db: Database, old_contract, old_number, new_contract, new_number) -> int:
     """A tranche got another contract or number: move its PoS lines and the Source/Destination
     references with it, so the link (contract + tranche number) is kept. Returns moved PoS lines."""
@@ -192,8 +203,7 @@ def rename_tranche(db: Database, old_contract, old_number, new_contract, new_num
     for line in lines:
         line[P.CONTRACT] = new_contract
         line[P.TRANCHE] = new_number
-    ref = tranche_ref({T.CONTRACT: new_contract, T.NUMBER: new_number})
-    _rewrite_refs(db, lambda c, n: ref if (c, n) == old else None)
+    rename_tranche_refs(db, old_contract, old_number, new_contract, new_number)
     return len(lines)
 
 

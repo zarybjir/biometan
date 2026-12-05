@@ -331,7 +331,8 @@ def _check_request(db: Database, settings: Settings, selections: list[Selection]
 
 def whole_pos(index: TransferIndex, selections: list[Selection]) -> list[Selection]:
     """A PoS (number + batch) is always transferred with all its lines: lines that were not selected
-    are added with volume 0. Lines of each PoS are ordered by line number."""
+    are added with volume 0. A PoS with no volume at all is left out (no empty PoS is issued).
+    Lines of each PoS are ordered by line number."""
     def same_pos(a: dict, b: dict) -> bool:
         return pos_key(a) == pos_key(b) and \
             all(norm_key(a.get(col)) == norm_key(b.get(col)) for col in (P.CONTRACT, P.TRANCHE))
@@ -341,6 +342,8 @@ def whole_pos(index: TransferIndex, selections: list[Selection]) -> list[Selecti
         groups.setdefault(pos_key(sel.line), []).append(sel)
     out: list[Selection] = []
     for group in groups.values():
+        if sum(sel.hhv for sel in group) <= EPS:
+            continue
         chosen = [sel.line for sel in group]
         for line in index.by_number.get(norm_key(group[0].line.get(P.NUMBER)), []):
             if same_pos(line, group[0].line) and all(line is not c for c in chosen):
@@ -685,10 +688,10 @@ def remove_from_tranche(db: Database, settings: Settings, tranche: dict, lines: 
         for line in chosen:
             pos_number = to_text(line.get(P.NUMBER)) or ""
             exists = norm_key(pos_number) in left
+            # sources still named by the lines left in the PoS (<PoS>#<line> or an older PoS number only)
+            still = {id(s) for r in left.get(norm_key(pos_number), []) for s in index.sources(r)}
             for source in index.sources(line):
-                source_ref = norm_key(line_ref(source))
-                if not any(source_ref in map(norm_key, split_refs(r.get(P.PREVIOUS)))
-                           for r in left.get(norm_key(pos_number), [])):
+                if id(source) not in still:
                     source[P.FOLLOWING] = join_refs([x for x in split_refs(source.get(P.FOLLOWING))
                                                      if norm_key(x) != norm_key(pos_number)])
                 src_tranche = register.find_tranche(db, source.get(P.CONTRACT), source.get(P.TRANCHE))

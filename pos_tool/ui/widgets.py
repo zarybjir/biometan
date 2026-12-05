@@ -232,8 +232,13 @@ class RecordEditor(QWidget):
             return
         text = editor_text(self.sheet.type_of(name), value)
         if isinstance(widget, QComboBox):
-            if not widget.isEditable() and widget.findText(text) < 0:
-                widget.addItem(text)            # a value from the file outside the choices
+            if not widget.isEditable():
+                choices = widget.property("choices")
+                if choices is not None and widget.count() != len(choices):
+                    widget.clear()              # an extra value of the previous record goes away
+                    widget.addItems(choices)
+                if widget.findText(text) < 0:
+                    widget.addItem(text)        # a value from the file outside the choices
             widget.setCurrentText(text)
         else:
             widget.setText(text)

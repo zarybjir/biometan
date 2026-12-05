@@ -115,7 +115,7 @@ Zadání a popis karet: `README.md`.
   (opačný odkaz u druhé tranše). `create_tranches_from_pos` propojí tranše přes `TransferIndex.sources`
   (i starší `Previous PoS` jen s číslem PoS) a `followers`.
 - Export převádí PoS vždy celý (`transfer.whole_pos`: chybějící řádky téhož PoS a tranše s objemem 0,
-  řazení podle `Line`); v UI zaškrtnutí řádku zaškrtne celý PoS (`ExportTab.set_checked`) a PoS je
+  řazení podle `Line`; PoS bez jakéhokoli objemu se vynechá); v UI zaškrtnutí řádku zaškrtne celý PoS (`ExportTab.set_checked`) a PoS je
   vidět, dokud má některý řádek zbytek. Nulové řádky dostanou `Previous PoS`/`Following PoS` jako ostatní.
 - Odebrání řádků z tranše: `transfer.remove_from_tranche` (vrací objem zdrojům, `register.remove_link`).
   Mazání řádků v Certificates jde přes ni (`CertificatesTab.remove`); smazaná tranše → `register.unlink_tranche`.
@@ -126,11 +126,15 @@ Zadání a popis karet: `README.md`.
   řádek –, teprve pak se mění data).
   CI PoS = vážené `Sn` (`transfer.pos_ci`), CI tranše = CI PoS vážené objemem (`transfer.tranche_ci`).
 - Rozvržení: `ui/layout.py` (`capture`/`apply`/`reset`), uloží se jen tlačítkem v Settings
-  (`settings["layout"]`), widgety se párují podle pořadí v okně.
+  (`settings["layout"]`), widgety se párují podle pořadí v okně; filtry sloupců podle názvu sloupce
+  (`column_filter_headers`).
+- Přečíslování tranše v Tranches: odkazy Source/Destination ostatních tranší jdou vždy s ní
+  (`register.rename_tranche_refs`), řádky PoS jen po potvrzení (`rename_tranche`).
 - Dvojklik v PoS listu tranše → `MainWindow.open_certificate` → `SheetTab.show_record`.
 - Doklady PoS hledá `archive.find_documents` (Settings `certificate_archive`), faktury tranše
   `archive.find_invoices` (ve stejném archivu u PoS), smlouvy `archive.find_contract_documents`
   (Settings `contract_archive`, podsložky po letech). Otevření s výběrem: `ui/documents.open_document`.
+  Číslo v názvu souboru: `archive.name_contains` (oddělovače se ignorují, číslo nesmí být částí delšího čísla).
 - Ruční úprava řádku PoS v Certificates (`TRANCHE_COLUMNS`) → dotaz Ano/Ne → `transfer.recalculate_tranche`
   (jen tranše řádku, navázané tranše a odchozí PoS se nemění).
 - Chybějící údaje se nehlásí chybou, ale dotazem (`domain/missing.py`, dialog `ui/dialogs.py`):
@@ -140,7 +144,8 @@ Zadání a popis karet: `README.md`.
 - Směr smlouvy podle `Entity_Position`: `Buy` = příchozí, `Sell` = odchozí.
 - Cena: `Price_Base + slider`, slider = `(CI_Base − CI) × Price_Step`. Zaokrouhlení podle Settings
   `pricing` (`register.Pricing`, výchozí: vážené CI na 1 desetinné místo, slider na 1, cena na 2);
-  `unit_price` dostává `Pricing` vždy explicitně (`Pricing.from_settings`).
+  `unit_price` dostává `Pricing` vždy explicitně (`Pricing.from_settings`). Zaokrouhlení jako Excel ROUND
+  (polovina od nuly, `util.round_half_up`), ne Python `round`.
 - Karta Settings: kategorie vlevo (`nav`), stránky vpravo (`_add_page`, `show_page`).
 - Nahrazení předběžné tranše: vždy první předběžná (`register.insert_real_tranche`), shoda objemu podle
   `register.Tolerance` (Settings `volume_tolerance` MWh a `volume_tolerance_pct` %, platí větší).

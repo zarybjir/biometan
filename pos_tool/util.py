@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from decimal import ROUND_HALF_UP, Decimal
 import re
 from datetime import date, datetime, timedelta
 
@@ -120,6 +121,12 @@ def fmt_date(value) -> str:
 def fmt_month(value) -> str:
     moment = to_datetime(value)
     return moment.strftime("%m/%Y") if moment else ""
+
+
+def round_half_up(value: float, digits: int) -> float:
+    """Round like Excel ROUND: halves away from zero (-88.25 -> -88.3), decided on the decimal text
+    of the number, not on its binary value."""
+    return float(Decimal(repr(float(value))).quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP))
 
 
 def fmt_number(value, decimals: int = 3, trim: bool = False) -> str:

@@ -23,6 +23,7 @@ def choice_field(items: list[str]) -> QComboBox:
     as an extra entry (RecordEditor.set_value)."""
     combo = QComboBox()
     combo.addItems([""] + items)
+    combo.setProperty("choices", [""] + items)
     return combo
 
 
