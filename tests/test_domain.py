@@ -1061,3 +1061,29 @@ def test_number_in_file_name_not_part_of_longer_number():
     assert archive.name_contains("Invoice FV-2026-015", "FV 2026 015")
     assert archive.name_contains("LV-001 2026", "LV-001")
     assert not archive.name_contains("x12345", "2345")
+
+
+EXAMPLE_IMPORT = Path(__file__).resolve().parent.parent / "docs" / "examples" / "import_table.csv"
+
+
+def test_import_table_example(db, settings):
+    from pos_tool.domain import importer
+    items, errors = importer.read_files([EXAMPLE_IMPORT, EXAMPLE_IMPORT.with_suffix(".pdf")])
+    assert [i.label for i in items] == ["LV-TEST-002", "LV-TEST-002 (batch 2)"]
+    assert len(errors) == 1 and "no reader" in errors[0]
+    checks = importer.check(db, items)
+    assert all(c.ok for c in checks) and checks[0].contracts == ["B-001"]
+    result = importer.import_pos(db, settings, items, {i.key(): "B-001" for i in items})
+    rows = result.rows
+    assert [(r[P.BATCH], r[P.LINE]) for r in rows] == [(1, 1), (1, 2), (2, 1)]
+    assert rows[0][P.HHV] == 400.5 and rows[0][P.LHV] == pytest.approx(364.091)
+    assert rows[2][P.HHV] == pytest.approx(300.0) and rows[2][P.MJ] == pytest.approx(272.727 * 3600)
+    assert rows[0][P.DELIVERY_MONTH] == datetime(2026, 12, 1) and rows[0][P.CONTRACT] == "B-001"
+    assert len(result.tranches) == 1
+    tranche = result.tranches[0].tranche
+    assert tranche[T.QUANTITY] == pytest.approx(800) and all(r[P.TRANCHE] == tranche[T.NUMBER] for r in rows)
+    # the same document again: already in the database, nothing changes
+    again = importer.check(db, items)
+    assert not any(c.ok for c in again) and "already in the database" in again[0].errors[0]
+    with pytest.raises(importer.ImportFailed):
+        importer.import_pos(db, settings, items, {i.key(): "B-001" for i in items})

@@ -538,3 +538,19 @@ def test_saved_column_filters_follow_header_names(window):
     data["column_filters"][i] = {str(old.index("Line")): ">1"}
     layout.apply(win, data)
     assert win.export_tab.line_filters.conditions() == {headers.index("Line"): ">1"}
+
+
+def test_import_tab(window):
+    from pathlib import Path
+    win, db, _ = window
+    tab = win.import_tab
+    example = Path(__file__).resolve().parent.parent / "docs" / "examples" / "import_table.csv"
+    tab.add_files([str(example)])
+    assert tab.table.rowCount() == 2 and tab.import_btn.isEnabled()
+    assert tab.table.item(0, 8).text() == "Ready"
+    tab.run_import()
+    saved = Database(db).load()
+    assert sum(1 for r in saved.pos.rows if r["PoS_Number"] == "LV-TEST-002") == 3
+    assert tab.table.rowCount() == 0 and "Imported" in tab.messages.text()
+    tab.add_files([str(example)])                       # second time: already in the database
+    assert not tab.import_btn.isEnabled()
