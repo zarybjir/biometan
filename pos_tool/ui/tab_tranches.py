@@ -1,7 +1,7 @@
 """Tranches tab: the Tranches sheet with the PoS list of the open tranche."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QHBoxLayout, QHeaderView, QLabel,
     QMessageBox, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
@@ -106,6 +106,7 @@ class TranchesTab(SheetTab):
         self.certs_split.setStretchFactor(0, 1)
         self.certs_split.setStretchFactor(1, 0)
         self.certs_sizes: list[int] | None = None     # editor / PoS list heights set by the user
+        self.certs_of: dict | None = None             # tranche whose PoS list is shown
         self.certs_split.splitterMoved.connect(self._remember_split)
         self.side_layout.insertWidget(0, self.certs_split, 1)
         self._toggle_certs(False)
@@ -140,6 +141,9 @@ class TranchesTab(SheetTab):
     def on_editor_opened(self) -> None:
         self.certs.setRowCount(0)
         row = self.current
+        if row is not self.certs_of:           # another tranche: the PoS list starts collapsed
+            self.certs_of = row
+            self.certs_toggle.setChecked(False)
         self.cert_lines = []
         if row is None or self.is_new:
             self.certs_label.setText("")
@@ -177,8 +181,6 @@ class TranchesTab(SheetTab):
                                      "Only for tranches of sales contracts (issued PoS)")
         self.add_certs_btn.setToolTip("Open Export with this tranche as the target" if outgoing and real else
                                       "Only for real tranches of sales contracts")
-        self._restore_split()
-        QTimer.singleShot(0, self._restore_split)      # again after the new content is laid out
 
     def _open_certificate(self, row: int, _column: int = 0) -> None:
         if self.on_open_certificate is not None and 0 <= row < len(self.cert_lines):

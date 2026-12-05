@@ -392,17 +392,20 @@ def test_tranche_fields_are_choices(window):
     assert picker.selected()[0] == "X#9" and len(picker.selected()) == 2
 
 
-def test_pos_list_keeps_height_when_another_tranche_opens(window):
+def test_pos_list_collapses_when_another_tranche_opens(window):
     win, _, _ = window
     tab = win.tranches_tab
     win.tabs.setCurrentWidget(tab)
-    tab.open_editor(tab.sheet.rows[0], False)
+    first, second = tab.sheet.rows[:2]
+    tab.open_editor(first, False)
     tab.certs_toggle.setChecked(True)
     total = sum(tab.certs_split.sizes())
     tab.certs_split.setSizes([total // 4, total - total // 4])
     tab.certs_split.splitterMoved.emit(total // 4, 1)
-    for row in tab.sheet.rows[1:] + tab.sheet.rows[:1]:
-        tab.open_editor(row, False)
-        QApplication.processEvents()
-        assert tab.certs_toggle.isChecked() and tab.certs.isVisible()
-        assert abs(tab.certs_split.sizes()[1] - (total - total // 4)) <= 2
+    tab.open_editor(first, False)                    # the same tranche again (e.g. after Save): stays open
+    assert tab.certs_toggle.isChecked()
+    tab.open_editor(second, False)
+    QApplication.processEvents()
+    assert not tab.certs_toggle.isChecked() and not tab.certs.isVisible()
+    tab.certs_toggle.setChecked(True)                # expanded again: the height set before
+    assert abs(tab.certs_split.sizes()[1] - (total - total // 4)) <= 2
