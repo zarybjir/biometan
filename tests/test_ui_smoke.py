@@ -316,3 +316,39 @@ def test_frame_model_blank_values():
     model = FrameModel(pd.DataFrame({"a": [float("nan"), 1.5], "b": [pd.NaT, "x"]}))
     assert model.data(model.index(0, 0)) == "" and model.data(model.index(0, 1)) == ""
     assert model.data(model.index(1, 0)) == "1.50"
+
+
+def test_delete_issued_pos_and_tranche_keeps_links_consistent(window, monkeypatch):
+    win, db, _ = window
+    export = win.export_tab
+    export.month.setDate(QDate(2026, 11, 1))
+    export.load()
+    export.tree.setCurrentItem(export.tree.topLevelItem(0))
+    export.lines.item(0, 0).setCheckState(Qt.Checked)
+    export.run_transfer()
+    state = win.state
+    issued = [r for r in state.db.pos.rows if r["PoS_Number"] == "CZ20261201"]
+    source = next(r for r in state.db.pos.rows if r.get("Following PoS") == "CZ20261201")
+
+    # an incoming line that was already transferred cannot be deleted
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warnings.append(a[2])))
+    certs = win.certificates_tab
+    certs._delete(certs.pos_lines(source))
+    assert warnings and "already transferred" in warnings[0]
+
+    # deleting the issued line returns the volume and drops the links
+    certs._delete([next(r for r in state.db.pos.rows if r["PoS_Number"] == "CZ20261201")])
+    saved = Database(db).load()
+    assert not any(r["PoS_Number"] == "CZ20261201" for r in saved.pos.rows)
+    assert not any(r.get("Following PoS") for r in saved.pos.rows if r["PoS_Number"] == source["PoS_Number"])
+    sale = next(t for t in saved.tranches.rows if t["Contract number"] == "S-001" and t["Preliminary"] == "no")
+    assert not sale.get("Source") and len(issued) == 1
+
+    # deleting the sales tranche removes the reference from the purchase tranche
+    tranches = win.tranches_tab
+    row = next(t for t in tranches.sheet.rows if t["Contract number"] == "S-001" and t["Preliminary"] == "no")
+    tranches._delete([row])
+    saved = Database(db).load()
+    purchase = next(t for t in saved.tranches.rows if t["Contract number"] == "B-001")
+    assert not purchase.get("Destination")

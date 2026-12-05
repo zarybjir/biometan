@@ -113,6 +113,15 @@ def remove_link(row: dict, column: str, ref: str) -> None:
     row[column] = join_refs([r for r in split_refs(row.get(column)) if norm_key(r) != norm_key(ref)])
 
 
+def unlink_tranche(db: Database, tranche: dict) -> None:
+    """A tranche is deleted: references to it in Source/Destination of other tranches go too."""
+    ref = norm_key(tranche_ref(tranche))
+    for row in db.tranches.rows:
+        for column in (T.SOURCE, T.DESTINATION):
+            if any(norm_key(r) == ref for r in split_refs(row.get(column))):
+                remove_link(row, column, tranche_ref(tranche))
+
+
 def link_tranches(source: dict, destination: dict) -> None:
     """Source tranche (purchase) -> destination tranche (sale) in the Source/Destination columns."""
     add_link(destination, T.SOURCE, tranche_ref(source))

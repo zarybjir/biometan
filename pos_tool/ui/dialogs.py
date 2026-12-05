@@ -4,11 +4,13 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QDoubleValidator
 from PySide6.QtWidgets import (
-    QApplication, QPlainTextEdit, QCheckBox, QComboBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QScrollArea,
-    QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+    QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from ..domain.missing import CHOICE, NUMBER, Question
+from ..schema import T
+from ..util import fmt_number, to_int, to_text
 from .widgets import button
 
 
@@ -95,6 +97,21 @@ class MissingInfoDialog(QDialog):
 
     def remembered(self) -> set[str]:
         return {key for key, box in self.remember.items() if box.isChecked()}
+
+
+def replace_decision(parent):
+    """register.ReplaceDecision asking whether a real tranche replaces a preliminary one."""
+    def decide(preliminary: dict, volume: float) -> bool:
+        answer = QMessageBox.question(
+            parent, "Preliminary tranche",
+            f"Preliminary tranche {to_int(preliminary.get(T.NUMBER))} of contract "
+            f"{to_text(preliminary.get(T.CONTRACT))} has {fmt_number(preliminary.get(T.QUANTITY))} MWh, "
+            f"the new tranche has {fmt_number(volume)} MWh.\n\n"
+            "Yes: replace the preliminary tranche.\n"
+            "No: keep it and insert the new tranche before it (preliminary tranches are renumbered).",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+        return answer == QMessageBox.Yes
+    return decide
 
 
 def asker(parent):

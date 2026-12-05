@@ -517,13 +517,13 @@ class SheetTab(QWidget):
             self.select_row(row)
         self.open_editor(row, False)
 
-    def rows_to_delete(self) -> list[dict]:
+    def marked_rows(self) -> list[dict]:
         if self.checkable and self.model.checked_rows():
             return self.model.checked_rows()
         return self.selected_rows()
 
     def delete_rows(self) -> None:
-        self._delete(self.rows_to_delete())
+        self._delete(self.marked_rows())
 
     def delete_current(self) -> None:
         if self.current is not None and not self.is_new:
@@ -536,12 +536,19 @@ class SheetTab(QWidget):
         answer = QMessageBox.question(self, "Delete", f"Delete {len(rows)} record(s) from '{self.sheet_name}'?")
         if answer != QMessageBox.Yes:
             return
-        ids = {id(r) for r in rows}
-        self.sheet.rows = [r for r in self.sheet.rows if id(r) not in ids]
-        if self.current is not None and id(self.current) in ids:
+        if not self.remove(rows):
+            self.state.discard()
+            return
+        if self.current is not None and not any(r is self.current for r in self.sheet.rows):
             self.close_editor()
         self.after_delete(rows)
         self.state.save(self)
+
+    def remove(self, rows: list[dict]) -> bool:
+        """Take the rows out of the sheet; False (after a message) when nothing may change."""
+        ids = {id(r) for r in rows}
+        self.sheet.rows = [r for r in self.sheet.rows if id(r) not in ids]
+        return True
 
     def after_delete(self, rows: list[dict]) -> None:
         """Hook for subclasses."""

@@ -7,23 +7,23 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import QDate, QRegularExpression, Qt
+from PySide6.QtCore import QDate, QItemSelectionModel, QRegularExpression, Qt
 from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QMessageBox, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QGroupBox,
+    QHBoxLayout, QHeaderView, QInputDialog, QLabel, QLineEdit, QMessageBox, QSplitter, QTableWidget,
+    QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from .. import certificate, schema
-from ..domain import register, transfer
+from .. import archive, certificate, schema
+from ..domain import missing, register, transfer
 from ..domain.counterparties import check_pos_row
 from ..schema import C, P, T
 from ..store import tranche_value
 from ..util import add_months, fmt_month, fmt_number, norm_key, to_float, to_int, to_text
+from .dialogs import asker, replace_decision
 from .theme import style_table
-from ..domain import missing
-from .dialogs import asker
-from .widgets import SheetTab, button, month_edit, qdate_to_datetime
+from .widgets import SheetTab, attempt, button, month_edit, qdate_to_datetime
 
 
 def open_folder(path: str | Path) -> None:
@@ -40,6 +40,7 @@ def open_folder(path: str | Path) -> None:
 class CertificatesTab(SheetTab):
     sheet_name = schema.POS
     checkable = True
+    direction: QComboBox | None = None     # created after the base class loads the data
 
     def __init__(self, state, parent=None):
         super().__init__(state, parent)
@@ -91,7 +92,6 @@ class CertificatesTab(SheetTab):
         # the other lines of the same PoS are marked too
         number = norm_key(row.get(P.NUMBER))
         if number:
-            from PySide6.QtCore import QItemSelectionModel
             selection = self.table.selectionModel()
             for r in range(self.proxy.rowCount()):
                 source = self.model.row_at(self.proxy.mapToSource(self.proxy.index(r, 0)).row())
@@ -101,14 +101,42 @@ class CertificatesTab(SheetTab):
 
     def on_data_changed(self) -> None:
         super().on_data_changed()
-        if hasattr(self, "direction"):
+        if self.direction is not None:
             self._apply_direction()
 
-    def open_document(self) -> None:
-        from PySide6.QtWidgets import QApplication, QInputDialog
+    def remove(self, rows: list[dict]) -> bool:
+        """Lines in a tranche leave it through ``transfer.remove_from_tranche`` (volume back to the
+        sources, links, tranche quantity and price); the rest is deleted as it is."""
+        db, groups, plain = self.state.db, {}, []
+        for row in rows:
+            tranche = register.find_tranche(db, row.get(P.CONTRACT), row.get(P.TRANCHE))
+            if tranche is None:
+                plain.append(row)
+            else:
+                groups.setdefault(id(tranche), (tranche, []))[1].append(row)
+        try:
+            for tranche, lines in groups.values():
+                result = transfer.remove_from_tranche(db, self.state.settings, tranche, lines)
+                if result.zeroed:
+                    QMessageBox.information(
+                        self, "Delete", f"{result.zeroed} line(s) of a multi-line PoS stay with zero quantity "
+                                        "(a PoS is not split).")
+        except Exception as exc:
+            QMessageBox.warning(self, "Delete", str(exc))
+            return False
+        # incoming lines were only unassigned from their tranche: delete them now
+        ids = {id(r) for r in plain} | {id(r) for _, lines in groups.values() for r in lines
+                                        if to_int(r.get(P.TRANCHE)) is None}
+        db.pos.rows = [r for r in db.pos.rows if id(r) not in ids]
+        return True
 
-        from .. import archive
-        rows = self.selected_rows() or self.model.checked_rows()
+    def pos_lines(self, row: dict) -> list[dict]:
+        """All lines of the PoS of ``row``."""
+        key = norm_key(row.get(P.NUMBER))
+        return [r for r in self.sheet.rows if norm_key(r.get(P.NUMBER)) == key]
+
+    def open_document(self) -> None:
+        rows = self.selected_rows() or self.marked_rows()
         if not rows:
             QMessageBox.information(self, "Open certificate", "Select a PoS line first.")
             return
@@ -117,9 +145,8 @@ class CertificatesTab(SheetTab):
             QMessageBox.information(self, "Open certificate",
                                     "Set the folder with certificate documents in Settings first.")
             return
-        key = norm_key(rows[0].get(P.NUMBER))
         number = to_text(rows[0].get(P.NUMBER)) or ""
-        lines = [r for r in self.sheet.rows if norm_key(r.get(P.NUMBER)) == key]
+        lines = self.pos_lines(rows[0])
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             found = archive.find_documents(root, lines)
@@ -148,22 +175,19 @@ class CertificatesTab(SheetTab):
         except Exception as exc:
             QMessageBox.warning(self, "Open certificate", f"The file could not be opened:\n{path}\n{exc}")
 
-    def _target_rows(self) -> list[dict]:
-        return self.model.checked_rows() or self.selected_rows()
-
     def generate(self) -> None:
-        rows = self._target_rows()
+        rows = self.marked_rows()
         if not rows:
             QMessageBox.information(self, "Generate certificate", "Check or select the PoS lines first.")
             return
         if not self.state.settings.get("output_dir"):
             QMessageBox.warning(self, "Generate certificate", "Set the output folder in Settings first.")
             return
-        numbers = {norm_key(r.get(P.NUMBER)): to_text(r.get(P.NUMBER)) for r in rows}
+        first_rows = list({norm_key(r.get(P.NUMBER)): r for r in reversed(rows)}.values())[::-1]
         # ask for missing data first; answers are stored in the PoS lines
         ask, changed = asker(self), 0
-        for key, number in numbers.items():
-            lines = [r for r in self.sheet.rows if norm_key(r.get(P.NUMBER)) == key]
+        for row in first_rows:
+            number, lines = to_text(row.get(P.NUMBER)), self.pos_lines(row)
             questions = missing.line_questions(lines)
             if not questions:
                 continue
@@ -175,8 +199,8 @@ class CertificatesTab(SheetTab):
         if changed and not self.state.save(self):
             return
         created, messages = [], []
-        for key, number in numbers.items():
-            lines = [r for r in self.sheet.rows if norm_key(r.get(P.NUMBER)) == key]
+        for row in first_rows:
+            number, lines = to_text(row.get(P.NUMBER)), self.pos_lines(row)
             try:
                 path, warnings = certificate.generate(lines, self.state.settings)
                 created.append(path.name)
@@ -189,7 +213,7 @@ class CertificatesTab(SheetTab):
         QMessageBox.information(self, "Generate certificate", text)
 
     def create_tranche(self) -> None:
-        rows = self._target_rows()
+        rows = self.marked_rows()
         if not rows:
             QMessageBox.information(self, "Create tranche", "Check or select the PoS lines first.")
             return
@@ -199,8 +223,7 @@ class CertificatesTab(SheetTab):
         for g in groups:
             volume = sum(transfer.line_hhv(r, self.state.settings.default("hhv_lhv_coefficient")) for r in g.lines)
             month = fmt_month(g.month) or "no month"
-            amount = f"{volume:,.3f}".replace(",", " ")
-            lines.append(f"Contract {g.contract or '-'}: {len(g.lines)} lines, {amount} MWh, "
+            lines.append(f"Contract {g.contract or '-'}: {len(g.lines)} lines, {fmt_number(volume)} MWh, "
                          f"delivery month {month}")
         assigned = [r for r in rows if to_int(r.get(P.TRANCHE))]
         text = "Create the following tranche(s)?\n\n" + "\n".join(lines)
@@ -209,33 +232,17 @@ class CertificatesTab(SheetTab):
                      "by the new tranche. The old tranche is not changed.")
         if QMessageBox.question(self, "Create tranche", text) != QMessageBox.Yes:
             return
-        try:
-            result = transfer.create_tranches_from_pos(db, self.state.settings, rows, decide=self.ask_replace)
-        except Exception as exc:
-            self.state.discard()
-            QMessageBox.warning(self, "Create tranche", str(exc))
-            return
-        if not self.state.save(self):
+        ok, result = attempt(self, self.state, "Create tranche", lambda: transfer.create_tranches_from_pos(
+            db, self.state.settings, rows, decide=replace_decision(self)))
+        if not ok or not self.state.save(self):
             return
         summary = [f"Contract {g.contract}: tranche {to_int(g.tranche.get(T.NUMBER))} ({g.action}), "
-                   f"{g.tranche.get(T.QUANTITY):,.3f} MWh, unit price "
-                   f"{g.tranche.get(T.UNIT_PRICE) if g.tranche.get(T.UNIT_PRICE) is not None else '-'}".replace(",", " ")
-                   for g in result]
+                   f"{fmt_number(g.tranche.get(T.QUANTITY))} MWh, unit price "
+                   f"{fmt_number(g.tranche.get(T.UNIT_PRICE), 2) or '-'}" for g in result]
         QMessageBox.information(self, "Create tranche", "\n".join(summary))
 
-    def ask_replace(self, preliminary: dict, volume: float) -> bool:
-        answer = QMessageBox.question(
-            self, "Preliminary tranche",
-            f"Preliminary tranche {to_int(preliminary.get(T.NUMBER))} of contract "
-            f"{to_text(preliminary.get(T.CONTRACT))} has {to_float(preliminary.get(T.QUANTITY)) or 0:.3f} MWh, "
-            f"the new tranche has {volume:.3f} MWh.\n\n"
-            "Yes: replace the preliminary tranche.\n"
-            "No: keep it and insert the new tranche before it (preliminary tranches are renumbered).",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
-        return answer == QMessageBox.Yes
-
     def check_counterparties(self) -> None:
-        rows = self._target_rows()
+        rows = self.marked_rows()
         if not rows:
             QMessageBox.information(self, "Check counterparties", "Check or select the PoS lines first.")
             return
@@ -262,6 +269,10 @@ class CertificatesTab(SheetTab):
 class TranchesTab(SheetTab):
     sheet_name = schema.TRANCHES
 
+    def after_delete(self, rows: list[dict]) -> None:
+        for tranche in rows:
+            register.unlink_tranche(self.state.db, tranche)
+
     def __init__(self, state, parent=None):
         super().__init__(state, parent)
         self.show_preliminary = QCheckBox("Show preliminary")
@@ -275,7 +286,6 @@ class TranchesTab(SheetTab):
         self.on_open_certificate = None     # set by the main window: callable(PoS line)
 
         # PoS list of the open tranche below the editor: collapsed to its title bar, expands to half height
-        from PySide6.QtWidgets import QSplitter, QWidget
         self.certs_box = QWidget()
         self.certs_box.setObjectName("panel")
         box = QVBoxLayout(self.certs_box)
@@ -302,6 +312,7 @@ class TranchesTab(SheetTab):
         head.addWidget(self.remove_certs_btn)
         head.addWidget(self.add_certs_btn)
         box.addLayout(head)
+        self.cert_lines: list[dict] = []
         self.certs = QTableWidget(0, len(self.CERT_COLUMNS))
         self.certs.setHorizontalHeaderLabels([c for c, _ in self.CERT_COLUMNS])
         self.certs.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -382,33 +393,23 @@ class TranchesTab(SheetTab):
         if self.on_open_certificate is not None and 0 <= row < len(self.cert_lines):
             self.on_open_certificate(self.cert_lines[row])
 
+    def selected_cert_lines(self) -> list[dict]:
+        rows = sorted({i.row() for i in self.certs.selectedIndexes()})
+        return [self.cert_lines[r] for r in rows if r < len(self.cert_lines)]
+
     def change_quantities(self) -> None:
         if self.current is None:
             return
-        rows = sorted({i.row() for i in self.certs.selectedIndexes()})
-        lines = [self.cert_lines[r] for r in rows if r < len(self.cert_lines)] or list(self.cert_lines)
+        lines = self.selected_cert_lines() or list(self.cert_lines)
         if not lines:
             return
         dialog = QuantityDialog(self.state, lines, self)
-        if dialog.exec() != QDialog.Accepted:
-            return
-        changes = dialog.changes()
-        if not changes:
+        if dialog.exec() != QDialog.Accepted or not (changes := dialog.changes()):
             return
         tranche = self.current
-        try:
-            result = transfer.set_line_quantities(self.state.db, self.state.settings, tranche, changes)
-        except Exception as exc:
-            self.state.discard()
-            QMessageBox.warning(self, "Change quantity", str(exc))
-            return
-        deleted = False
-        if result.empty and QMessageBox.question(
-                self, "Change quantity",
-                "The tranche has no PoS lines left. Delete the tranche too?") == QMessageBox.Yes:
-            self.state.db.tranches.rows = [t for t in self.state.db.tranches.rows if t is not tranche]
-            deleted = True
-        if not self.state.save(self):
+        ok, result = attempt(self, self.state, "Change quantity", lambda: transfer.set_line_quantities(
+            self.state.db, self.state.settings, tranche, changes))
+        if not ok:
             return
         if result.volume > 0:
             text = [f"{fmt_number(result.volume)} MWh returned to the source tranches."]
@@ -417,18 +418,12 @@ class TranchesTab(SheetTab):
         if result.pos_numbers:
             text.append("PoS with no quantity left were removed: " + ", ".join(result.pos_numbers) + ".")
         text.append("Generate the certificate again to get the changed quantities into the document.")
-        if deleted:
-            self.close_editor()
-        elif self.current is not None:
-            self.editor.load(self.current)
-            self.on_editor_opened()
-        QMessageBox.information(self, "Change quantity", "\n".join(text))
+        self._finish("Change quantity", tranche, result.empty, text)
 
     def remove_certificates(self) -> None:
         if self.current is None:
             return
-        rows = sorted({i.row() for i in self.certs.selectedIndexes()})
-        lines = [self.cert_lines[r] for r in rows if r < len(self.cert_lines)]
+        lines = self.selected_cert_lines()
         if not lines:
             QMessageBox.information(self, "Remove certificates", "Select PoS lines in the PoS list first.")
             return
@@ -445,19 +440,9 @@ class TranchesTab(SheetTab):
                                 f"from tranche {register.tranche_ref(self.current)}?\n\n{what}") != QMessageBox.Yes:
             return
         tranche = self.current
-        try:
-            result = transfer.remove_from_tranche(self.state.db, self.state.settings, tranche, lines)
-        except Exception as exc:
-            self.state.discard()
-            QMessageBox.warning(self, "Remove certificates", str(exc))
-            return
-        deleted = False
-        if result.empty and QMessageBox.question(
-                self, "Remove certificates",
-                "The tranche has no PoS lines left. Delete the tranche too?") == QMessageBox.Yes:
-            self.state.db.tranches.rows = [t for t in self.state.db.tranches.rows if t is not tranche]
-            deleted = True
-        if not self.state.save(self):
+        ok, result = attempt(self, self.state, "Remove certificates", lambda: transfer.remove_from_tranche(
+            self.state.db, self.state.settings, tranche, lines))
+        if not ok:
             return
         text = [f"{fmt_number(result.volume)} MWh taken off the tranche."]
         if result.removed:
@@ -469,13 +454,24 @@ class TranchesTab(SheetTab):
         if result.pos_numbers:
             text.append("PoS no longer in the register: " + ", ".join(result.pos_numbers)
                         + ". Generated certificate files are not deleted.")
+        self._finish("Remove certificates", tranche, result.empty, text)
+
+    def _finish(self, title: str, tranche: dict, empty: bool, text: list[str]) -> None:
+        """Common end of a change of the PoS list: offer to delete an empty tranche, save, report."""
+        deleted = empty and QMessageBox.question(
+            self, title, "The tranche has no PoS lines left. Delete the tranche too?") == QMessageBox.Yes
+        if deleted:
+            self.state.db.tranches.rows = [t for t in self.state.db.tranches.rows if t is not tranche]
+            register.unlink_tranche(self.state.db, tranche)
+        if not self.state.save(self):
+            return
         if deleted:
             text.append("The tranche was deleted.")
             self.close_editor()
         elif self.current is not None:
             self.editor.load(self.current)
             self.on_editor_opened()
-        QMessageBox.information(self, "Remove certificates", "\n".join(text))
+        QMessageBox.information(self, title, "\n".join(text))
 
     def add_certificates(self) -> None:
         if self.current is None or self.on_add_certificates is None:
@@ -632,6 +628,7 @@ class PlanPanel(QGroupBox):
         self.add_btn.clicked.connect(lambda: self.add_row())
         self.delete_btn.clicked.connect(self.delete_row)
         self.loaded: list[tuple] = []
+        self.default_ci: float | None = None
 
     def add_row(self, month: datetime | None = None, volume: float | None = None, ci: float | None = None):
         if month is None:
@@ -639,7 +636,7 @@ class PlanPanel(QGroupBox):
             today = datetime.today()
             month = add_months(last[-1].month, 1) if last else datetime(today.year, today.month, 1)
             if ci is None:
-                ci = getattr(self, "default_ci", None)
+                ci = self.default_ci
         row = self.table.rowCount()
         self.table.insertRow(row)
         date = month_edit(month)
@@ -750,3 +747,5 @@ class ContractsTab(SheetTab):
             if answer == QMessageBox.Yes:
                 ids = {id(t) for t in linked}
                 self.state.db.tranches.rows = [t for t in self.state.db.tranches.rows if id(t) not in ids]
+                for tranche in linked:
+                    register.unlink_tranche(self.state.db, tranche)

@@ -1,22 +1,24 @@
 """Export: transfer certificates of incoming tranches to an outgoing contract."""
 from __future__ import annotations
 
-from PySide6.QtCore import QDate, Qt
+import time
+
+from PySide6.QtCore import QDate, Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGroupBox, QHBoxLayout,
-    QHeaderView, QLabel, QMessageBox, QSplitter, QTableWidget, QTableWidgetItem, QTreeWidget,
+    QHeaderView, QLabel, QMenu, QMessageBox, QSplitter, QTableWidget, QTableWidgetItem, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .. import certificate
-from ..domain import missing, register, transfer
+from ..domain import register, transfer
 from ..schema import C, P, T
 from ..util import fmt_month, fmt_number, norm_key, to_float, to_int, to_text
 from .state import AppState
 from .theme import style_table
 from .column_filter import ColumnFilterRow, hide_rows, install_check_area_widget
-from .dialogs import asker
-from .widgets import button, date_edit, month_edit, qdate_to_datetime
+from .dialogs import asker, replace_decision
+from .widgets import attempt, button, date_edit, month_edit, qdate_to_datetime
 
 LINE_COLUMNS = ["", "PoS", "Line", "Feedstock", "Dispatch date", "CI", "LHV [MWh]", "HHV [MWh]",
                 "Available HHV", "Transfer HHV"]
@@ -37,6 +39,7 @@ class ExportTab(QWidget):
         self.pos_filter: str | None = None
         self.current: transfer.IncomingTranche | None = None
         self.line_rows: list[dict] = []
+        self._bulk = False                    # checking many rows at once: sum once at the end
 
         layout = QVBoxLayout(self)
         top = QHBoxLayout()
@@ -191,7 +194,7 @@ class ExportTab(QWidget):
                 item.setTextAlignment(col, Qt.AlignRight | Qt.AlignVCenter)
             item.setData(0, Qt.UserRole, i)
             item.setData(0, Qt.UserRole + 1, None)
-            if t.remaining <= 1e-6:
+            if t.remaining <= transfer.EPS:
                 for col in range(6):
                     item.setForeground(col, muted)
             self.tree.addTopLevelItem(item)
@@ -210,7 +213,7 @@ class ExportTab(QWidget):
                     child.setTextAlignment(col, Qt.AlignRight | Qt.AlignVCenter)
                 child.setData(0, Qt.UserRole, i)
                 child.setData(0, Qt.UserRole + 1, key)
-                if remaining <= 1e-6:
+                if remaining <= transfer.EPS:
                     for col in range(6):
                         child.setForeground(col, muted)
                 item.addChild(child)
@@ -258,11 +261,7 @@ class ExportTab(QWidget):
             self.month.setDate(QDate(month.year, month.month, 1))
             self.month.blockSignals(False)
             self.load()
-        index = self.target.findData(to_text(contract_number))
-        if index < 0:
-            for i in range(self.target.count()):
-                if norm_key(self.target.itemData(i)) == norm_key(contract_number):
-                    index = i
+        index = self.target_index(contract_number)
         if index < 0:
             # the tranche's contract is outside its validity in this month: offer it anyway
             contract = register.find_contract(db, contract_number) if db else None
@@ -274,6 +273,10 @@ class ExportTab(QWidget):
         if index >= 0:
             self.target.setCurrentIndex(index)
         self.fill_target_tranches(keep=to_int(tranche_number))
+
+    def target_index(self, contract_number) -> int:
+        key = norm_key(contract_number)
+        return next((i for i in range(self.target.count()) if norm_key(self.target.itemData(i)) == key), -1)
 
     def fill_targets(self) -> None:
         current = self.target.currentData()
@@ -312,7 +315,7 @@ class ExportTab(QWidget):
             if pos_filter and norm_key(line.get(P.NUMBER)) != pos_filter:
                 continue
             available = index.remaining(line)
-            if available <= 1e-6:
+            if available <= transfer.EPS:
                 continue
             r = self.lines.rowCount()
             self.lines.insertRow(r)
@@ -358,11 +361,7 @@ class ExportTab(QWidget):
         self.details["CI"].setText(fmt_number(t.tranche.get(T.CI), 2))
         following = to_text(contract.get(C.FOLLOWING))
         if following and self.target_tranche.currentData() is None:   # keep a preset target tranche
-            index_target = self.target.findData(following)
-            if index_target < 0:
-                for i in range(self.target.count()):
-                    if norm_key(self.target.itemData(i)) == norm_key(following):
-                        index_target = i
+            index_target = self.target_index(following)
             if index_target >= 0:
                 self.target.setCurrentIndex(index_target)
         self.update_sum()
@@ -377,17 +376,26 @@ class ExportTab(QWidget):
         checked = item.checkState() == Qt.Checked
         spin.setEnabled(checked)
         spin.setValue(spin.maximum() if checked else 0.0)
-        self.update_sum()
+        if not self._bulk:
+            self.update_sum()
 
     def marked_rows(self) -> list[int]:
         return sorted({i.row() for i in self.lines.selectedIndexes() if not self.lines.isRowHidden(i.row())})
 
+    def set_checked(self, rows, checked: bool) -> None:
+        """Check / uncheck rows; the sum is computed once at the end."""
+        self._bulk = True
+        try:
+            for row in rows:
+                self.lines.item(row, 0).setCheckState(Qt.Checked if checked else Qt.Unchecked)
+        finally:
+            self._bulk = False
+        self.update_sum()
+
     def check_marked(self, checked: bool) -> None:
-        for row in self.marked_rows():
-            self.lines.item(row, 0).setCheckState(Qt.Checked if checked else Qt.Unchecked)
+        self.set_checked(self.marked_rows(), checked)
 
     def _lines_menu(self, pos) -> None:
-        from PySide6.QtWidgets import QMenu
         menu = QMenu(self)
         count = len(self.marked_rows())
         menu.addAction(f"Check marked ({count})", lambda: self.check_marked(True))
@@ -399,10 +407,8 @@ class ExportTab(QWidget):
 
     def check_all(self, checked: bool) -> None:
         """Select all / Clear: only the rows shown by the column filters are checked."""
-        for r in range(self.lines.rowCount()):
-            if checked and self.lines.isRowHidden(r):
-                continue
-            self.lines.item(r, 0).setCheckState(Qt.Checked if checked else Qt.Unchecked)
+        self.set_checked([r for r in range(self.lines.rowCount()) if not (checked and self.lines.isRowHidden(r))],
+                         checked)
 
     def selections(self) -> list[transfer.Selection]:
         out = []
@@ -418,9 +424,9 @@ class ExportTab(QWidget):
         total = sum(s.hhv for s in selected)
         self.sum_label.setText(f"Selected: {fmt_number(total)} MWh ({len(selected)} lines)")
         self.transfer_btn.setEnabled(bool(selected) and self.target.count() > 0)
-        self.update_target_info()
+        self.update_target_info(selected=selected)
 
-    def update_target_info(self, *_) -> None:
+    def update_target_info(self, *_, selected: list[transfer.Selection] | None = None) -> None:
         if self.state.db is None:
             self.target_info.setText("")
             return
@@ -428,7 +434,8 @@ class ExportTab(QWidget):
         if contract is None:
             self.target_info.setText("No sales contract available." if self.target.count() == 0 else "")
             return
-        selected = self.selections()
+        if selected is None:
+            selected = self.selections()
         text = f"Counterparty: {to_text(contract.get(C.COUNTERPARTY)) or '-'}"
         source = self.current.contract if self.current else None
         try:
@@ -448,20 +455,8 @@ class ExportTab(QWidget):
         self.target_info.setText(text)
 
     # ----------------------------------------------------------- transfer
-    def ask_replace(self, preliminary: dict, volume: float) -> bool:
-        answer = QMessageBox.question(
-            self, "Preliminary tranche",
-            f"Preliminary tranche {to_int(preliminary.get(T.NUMBER))} of contract "
-            f"{to_text(preliminary.get(T.CONTRACT))} has {fmt_number(preliminary.get(T.QUANTITY))} MWh, "
-            f"the transfer has {fmt_number(volume)} MWh.\n\n"
-            "Yes: replace the preliminary tranche.\n"
-            "No: keep it and insert the new tranche before it (preliminary tranches are renumbered).",
-            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
-        return answer == QMessageBox.Yes
-
     def watch_pdf(self, jobs: list) -> None:
         """Report background PDF exports in the status bar (polled in the UI thread)."""
-        from PySide6.QtCore import QTimer
         timer = QTimer(self)
         window = self.window()
 
@@ -500,22 +495,14 @@ class ExportTab(QWidget):
             f"Transfer {fmt_number(volume)} MWh ({len(selected)} lines) to contract {target}{into}?")
         if answer != QMessageBox.Yes:
             return
-        import time
         started = time.perf_counter()
-        try:
-            result = transfer.transfer(
-                self.state.db, self.state.settings, self.state.parties,
-                source_tranche=self.current.tranche, selections=selected, target_contract_number=target,
-                issue_date=qdate_to_datetime(self.issue_date.date()), decide=self.ask_replace,
-                ask=asker(self),
-                target_tranche=register.find_tranche(self.state.db, target, tranche_number)
-                if tranche_number else None)
-        except missing.Cancelled:
-            self.state.discard()
-            return
-        except Exception as exc:
-            self.state.discard()
-            QMessageBox.warning(self, "Transfer", str(exc))
+        ok, result = attempt(self, self.state, "Transfer", lambda: transfer.transfer(
+            self.state.db, self.state.settings, self.state.parties,
+            source_tranche=self.current.tranche, selections=selected, target_contract_number=target,
+            issue_date=qdate_to_datetime(self.issue_date.date()), decide=replace_decision(self),
+            ask=asker(self),
+            target_tranche=register.find_tranche(self.state.db, target, tranche_number) if tranche_number else None))
+        if not ok:
             return
         # keep the new rows before saving (save may reload on conflict)
         by_number = {}
