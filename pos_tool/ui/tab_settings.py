@@ -69,6 +69,9 @@ class SettingsTab(QWidget):
         self.database = PathField("file", EXCEL_FILTER)
         self.template = PathField("file", "Excel (*.xlsx)")
         self.output = PathField("dir")
+        self.archive = PathField("dir")
+        self.archive.setToolTip("Folder with the PoS documents. Searched in <year>/<month> and <month> "
+                                "subfolders by the PoS number in the file name.")
         self.backup = PathField("dir")
         self.keep = QSpinBox()
         self.keep.setRange(0, 1000)
@@ -94,6 +97,7 @@ class SettingsTab(QWidget):
         self.database.edit.returnPressed.connect(self.load_database)
         f.addRow("PoS template:", self.template)
         f.addRow("Output folder for certificates:", self.output)
+        f.addRow("Certificate documents (archive):", self.archive)
         f.addRow("Backup folder:", self.backup)
         f.addRow("Backups to keep:", self.keep)
         f.addRow("Save method:", self.save_method)
@@ -251,6 +255,7 @@ class SettingsTab(QWidget):
         self.database.setText(s["database_path"])
         self.template.setText(s["template_path"])
         self.output.setText(s["output_dir"])
+        self.archive.setText(s.get("certificate_archive", ""))
         self.backup.setText(s["backup_dir"])
         self.keep.setValue(int(s.get("keep_backups", 20)))
         self.save_method.setCurrentText(s.get("save_method", "auto"))
@@ -330,6 +335,7 @@ class SettingsTab(QWidget):
         s["database_path"] = self.database.text()
         s["template_path"] = self.template.text()
         s["output_dir"] = self.output.text()
+        s["certificate_archive"] = clean_path(self.archive.text())
         s["backup_dir"] = self.backup.text()
         s["keep_backups"] = self.keep.value()
         s["counterparty_list"] = {

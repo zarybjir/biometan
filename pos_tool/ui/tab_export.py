@@ -16,6 +16,7 @@ from ..schema import C, P, T
 from ..util import fmt_month, fmt_number, norm_key, to_float, to_int, to_text
 from .state import AppState
 from .theme import style_table
+from .column_filter import ColumnFilterRow, hide_rows, install_check_area_widget
 from .dialogs import asker
 from .widgets import button, date_edit, month_edit, qdate_to_datetime
 
@@ -72,11 +73,18 @@ class ExportTab(QWidget):
             self.lines.horizontalHeaderItem(col).setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.lines.verticalHeader().setVisible(False)
         self.lines.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.lines.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.lines.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.lines.setToolTip("Mark rows (drag, Shift or Ctrl) and click a checkbox or press Space "
+                              "to check or uncheck all marked rows.")
         style_table(self.lines)
         self.lines.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         self.lines.horizontalHeader().setStretchLastSection(True)
         self.lines.itemChanged.connect(self.on_check_changed)
+        self.line_filters = ColumnFilterRow(self.lines, skip={0, 9})
+        self.line_filters.changed.connect(self.apply_line_filters)
+        install_check_area_widget(self.lines)
+        mid_layout.addWidget(self.line_filters)
         mid_layout.addWidget(self.lines, 1)
         sums = QHBoxLayout()
         self.all_btn = button("Select all")
@@ -251,7 +259,7 @@ class ExportTab(QWidget):
             self.lines.insertRow(r)
             self.line_rows.append(line)
             check = QTableWidgetItem()
-            check.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable)
+            check.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable)
             check.setCheckState(Qt.Unchecked)
             self.lines.setItem(r, 0, check)
             self.lines.setItem(r, 1, QTableWidgetItem(to_text(line.get(P.NUMBER)) or ""))
@@ -274,6 +282,7 @@ class ExportTab(QWidget):
             spin.valueChanged.connect(self.update_sum)
             self.lines.setCellWidget(r, 9, spin)
         self.lines.blockSignals(False)
+        self.apply_line_filters()
         self.lines.resizeColumnsToContents()
         self.lines.setColumnWidth(3, min(max(self.lines.columnWidth(3), 120), 220))
         self.lines.setColumnWidth(9, 120)
@@ -311,8 +320,14 @@ class ExportTab(QWidget):
         spin.setValue(spin.maximum() if checked else 0.0)
         self.update_sum()
 
+    def apply_line_filters(self, conditions: dict | None = None) -> None:
+        hide_rows(self.lines, self.line_filters.conditions() if conditions is None else conditions)
+
     def check_all(self, checked: bool) -> None:
+        """Select all / Clear: only the rows shown by the column filters are checked."""
         for r in range(self.lines.rowCount()):
+            if checked and self.lines.isRowHidden(r):
+                continue
             self.lines.item(r, 0).setCheckState(Qt.Checked if checked else Qt.Unchecked)
 
     def selections(self) -> list[transfer.Selection]:

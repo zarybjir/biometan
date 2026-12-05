@@ -482,3 +482,26 @@ def test_diagnostics_does_not_touch_database(db_path, settings):
     report = diagnostics.run(settings)
     assert "Save 'openpyxl': OK" in report and "data OK" in report and "Certificate (xlsx): OK" in report
     assert db_path.read_bytes() == before
+
+
+def test_find_certificate_documents(tmp_path):
+    from pos_tool import archive
+    root = tmp_path / "archive"
+    (root / "2025" / "11").mkdir(parents=True)
+    (root / "2026" / "2026-11").mkdir(parents=True)
+    (root / "12").mkdir(parents=True)
+    (root / "2025" / "11" / "PoS LV-TEST-001.pdf").write_text("old year")
+    (root / "2026" / "2026-11" / "LV_TEST_001.pdf").write_text("x")
+    (root / "2026" / "2026-11" / "LV-TEST-001 scan.jpg").write_text("x")
+    (root / "12" / "CZ2026129.pdf").write_text("x")
+    (root / "12" / "other.pdf").write_text("x")
+    line = {P.NUMBER: "LV-TEST-001", P.ISSUANCE: datetime(2026, 11, 26), P.DELIVERY_MONTH: datetime(2026, 11, 1)}
+    found = archive.find_documents(root, [line])
+    assert [p.name for p in found] == ["LV_TEST_001.pdf", "LV-TEST-001 scan.jpg"]   # 2025 folder not used
+    current = {P.NUMBER: "CZ2026129", P.ISSUANCE: datetime(2026, 12, 4)}
+    assert [p.name for p in archive.find_documents(root, [current])] == ["CZ2026129.pdf"]
+    elsewhere = {P.NUMBER: "LV-TEST-001", P.ISSUANCE: datetime(2025, 11, 2)}
+    assert [p.name for p in archive.find_documents(root, [elsewhere])] == ["PoS LV-TEST-001.pdf"]
+    assert archive.find_documents(root, [{P.NUMBER: "NOPE", P.ISSUANCE: datetime(2026, 11, 1)}]) == []
+    assert archive._is_month_folder("listopad", 11) and archive._is_month_folder("11_2026", 11, 2026)
+    assert not archive._is_month_folder("2025-11", 11, 2026)

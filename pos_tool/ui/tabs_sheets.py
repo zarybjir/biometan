@@ -48,14 +48,18 @@ class CertificatesTab(SheetTab):
         self.generate_btn = button("Generate certificate", tooltip="Fill the PoS template for the checked PoS")
         self.check_btn = button("Check counterparties", tooltip="Compare checked lines with the counterparty list")
         self.folder_btn = button("Open output folder")
+        self.document_btn = button("Open certificate", tooltip="Open the document of the selected PoS "
+                                                              "from the certificate folder (Settings)")
+        self.document_btn.clicked.connect(self.open_document)
         self.tranche_btn = button("Create tranche", tooltip="Create a tranche from the checked PoS lines "
                                                              "(one per contract and delivery month, oldest month first)")
         self.toolbar.insertWidget(3, self.tranche_btn)
         self.toolbar.insertWidget(4, self.generate_btn)
         self.toolbar.insertWidget(5, self.check_btn)
-        self.toolbar.insertWidget(6, self.folder_btn)
-        self.toolbar.insertWidget(7, QLabel("  Direction:"))
-        self.toolbar.insertWidget(8, self.direction)
+        self.toolbar.insertWidget(6, self.document_btn)
+        self.toolbar.insertWidget(7, self.folder_btn)
+        self.toolbar.insertWidget(8, QLabel("  Direction:"))
+        self.toolbar.insertWidget(9, self.direction)
         self.tranche_btn.clicked.connect(self.create_tranche)
         self.generate_btn.clicked.connect(self.generate)
         self.check_btn.clicked.connect(self.check_counterparties)
@@ -81,6 +85,50 @@ class CertificatesTab(SheetTab):
         super().on_data_changed()
         if hasattr(self, "direction"):
             self._apply_direction()
+
+    def open_document(self) -> None:
+        from PySide6.QtWidgets import QApplication, QInputDialog
+
+        from .. import archive
+        rows = self.selected_rows() or self.model.checked_rows()
+        if not rows:
+            QMessageBox.information(self, "Open certificate", "Select a PoS line first.")
+            return
+        root = self.state.settings.get("certificate_archive")
+        if not root:
+            QMessageBox.information(self, "Open certificate",
+                                    "Set the folder with certificate documents in Settings first.")
+            return
+        key = norm_key(rows[0].get(P.NUMBER))
+        number = to_text(rows[0].get(P.NUMBER)) or ""
+        lines = [r for r in self.sheet.rows if norm_key(r.get(P.NUMBER)) == key]
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            found = archive.find_documents(root, lines)
+        except Exception as exc:
+            found, error = [], str(exc)
+        else:
+            error = None
+        finally:
+            QApplication.restoreOverrideCursor()
+        if error:
+            QMessageBox.information(self, "Open certificate", error)
+            return
+        if not found:
+            QMessageBox.information(self, "Open certificate", f"No document for PoS {number} found in {root}.")
+            return
+        path = found[0]
+        if len(found) > 1:
+            names = [str(p.relative_to(root)) if p.is_relative_to(root) else str(p) for p in found]
+            choice, ok = QInputDialog.getItem(self, "Open certificate",
+                                              f"{len(found)} documents found for PoS {number}:", names, 0, False)
+            if not ok:
+                return
+            path = found[names.index(choice)]
+        try:
+            open_folder(path)
+        except Exception as exc:
+            QMessageBox.warning(self, "Open certificate", f"The file could not be opened:\n{path}\n{exc}")
 
     def _target_rows(self) -> list[dict]:
         return self.model.checked_rows() or self.selected_rows()

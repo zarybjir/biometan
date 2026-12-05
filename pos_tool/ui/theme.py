@@ -129,6 +129,9 @@ def apply_theme(app: QApplication, name: str = "light") -> None:
         QLineEdit:focus, QComboBox:focus, QDateEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus,
         QPlainTextEdit:focus {{ border: 1px solid {c['accent']}; }}
         QLineEdit:read-only {{ background: {c['surface_alt']}; color: {c['muted']}; }}
+        QLineEdit#columnFilter {{ padding: 1px 6px; min-height: 0px; border-radius: 5px; font-size: 9pt;
+            border-color: {c['border']}; }}
+        QLineEdit#columnFilter:focus {{ border-color: {c['accent']}; }}
         QLineEdit:disabled, QComboBox:disabled, QDoubleSpinBox:disabled {{ background: {c['surface_alt']};
             color: {c['faint']}; border-color: {c['border']}; }}
         QComboBox QAbstractItemView {{ background: {c['surface']}; border: 1px solid {c['border']};

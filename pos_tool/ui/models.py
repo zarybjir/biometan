@@ -166,6 +166,7 @@ class FilterProxy(QSortFilterProxyModel):
         self.text = ""
         self.column: int | None = None
         self.extra = None  # callable(row_dict) -> bool
+        self.column_filters: dict[int, str] = {}   # source column -> condition (column_filter.matches)
 
     def _refilter(self) -> None:
         if hasattr(self, "beginFilterChange"):  # Qt 6.10+
@@ -179,6 +180,10 @@ class FilterProxy(QSortFilterProxyModel):
         self.column = column
         self._refilter()
 
+    def set_column_filters(self, conditions: dict[int, str]) -> None:
+        self.column_filters = dict(conditions)
+        self._refilter()
+
     def set_extra(self, predicate) -> None:
         self.extra = predicate
         self._refilter()
@@ -188,6 +193,17 @@ class FilterProxy(QSortFilterProxyModel):
         if self.extra is not None and isinstance(model, SheetModel):
             if not self.extra(model.row_at(source_row)):
                 return False
+        if self.column_filters:
+            from .column_filter import matches
+            for column, condition in self.column_filters.items():
+                index = model.index(source_row, column)
+                shown = str(model.data(index, Qt.DisplayRole) or "")
+                value = None
+                if isinstance(model, SheetModel):
+                    name = model.column_name(column)
+                    value = model.row_at(source_row).get(name) if name else None
+                if not matches(condition, shown, value):
+                    return False
         if not self.text:
             return True
         columns = [self.column] if self.column is not None else range(model.columnCount())

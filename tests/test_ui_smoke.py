@@ -116,3 +116,45 @@ def test_export_tranche_expands_to_pos(window):
     tab.tree.setCurrentItem(top.child(0))
     assert tab.current is not None and tab.pos_filter == "lv-test-001"
     assert tab.lines.rowCount() == 2
+
+
+def test_check_marked_area_and_column_filters(window):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    win, _, _ = window
+    tab = win.tabs.widget(2)               # Certificates
+    tab.table.selectAll()
+    rect = tab.table.visualRect(tab.proxy.index(0, 0))
+    QTest.mouseClick(tab.table.viewport(), Qt.LeftButton, Qt.NoModifier, rect.center())
+    assert len(tab.model.checked_rows()) == 2               # both marked rows checked by one click
+    assert len(tab.table.selectionModel().selectedRows()) == 2
+    QTest.keyClick(tab.table, Qt.Key_Space)
+    assert tab.model.checked_rows() == []
+    column = 1 + tab.model.columns.index("Line")
+    tab.column_filters.edits[column].setText(">1")
+    tab._column_filter(tab.column_filters.conditions())
+    assert tab.proxy.rowCount() == 1
+    tab._column_filter({})
+    assert tab.proxy.rowCount() == 2
+
+    export = win.export_tab
+    export.month.setDate(QDate(2026, 11, 1))
+    export.load()
+    export.tree.setCurrentItem(export.tree.topLevelItem(0))
+    export.lines.selectAll()
+    rect = export.lines.visualRect(export.lines.model().index(1, 0))
+    QTest.mouseClick(export.lines.viewport(), Qt.LeftButton, Qt.NoModifier, rect.center())
+    assert len(export.selections()) == 2
+    export.apply_line_filters({3: "manure"})
+    assert [export.lines.isRowHidden(r) for r in range(2)] == [False, True]
+
+
+def test_filter_conditions():
+    from datetime import datetime as dt
+    from pos_tool.ui.column_filter import matches
+    assert matches("lv test", "LV-TEST-001")
+    assert matches("!cz", "LV-1") and not matches("!lv", "LV-1")
+    assert matches(">100", "1 000.000") and not matches("<100", "1 000.000")
+    assert matches(">=1.11.2026", "26.11.2026", dt(2026, 11, 26)) and not matches("<1.11.2026", "26.11.2026")
+    assert matches("-", "") and not matches("-", "x")
+    assert matches("=b-001", "B-001") and not matches("=b-00", "B-001")

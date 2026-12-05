@@ -53,6 +53,14 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
   Kód se porovnává bez ohledu na velikost písmen, mezery a interpunkci; uznává se i název entity.
 - **Číslo PoS**: podle vzoru v Settings, např. `CZ{yyyy}{mm}{seq:02d}` → `CZ20261201`
   (měsíc podle data vystavení, pořadí = další volné číslo).
+- **Tabulky**: nad každým sloupcem je filtr (`text` obsahuje, `!text` neobsahuje, `=text` rovná se,
+  `>10`, `<=5`, `>1.11.2026` porovnání, `-` prázdné). Zaškrtávání oblasti: označit řádky (tažení,
+  Shift, Ctrl) a kliknout na zaškrtávací pole jednoho z nich nebo stisknout mezerník – nastaví se všem
+  označeným. Platí v Certificates/Tranches/Contracts i v tabulce řádků v Exportu.
+- **Otevření dokladu PoS** (Certificates → Open certificate): hledá v adresáři ze Settings
+  („Certificate documents“) ve složkách `<rok>/<měsíc>` a `<měsíc>` (podle data vystavení a měsíce
+  dodávky; názvy jako `11`, `2026-11`, `listopad`), pak v celé složce. Soubor musí mít v názvu číslo
+  PoS (na velikosti písmen, mezerách, pomlčkách a podtržítkách nezáleží). Více nálezů → výběr, nic → hláška.
 - **Chybějící údaje**: když při vystavení PoS (Export, Generate certificate) chybí entita, vzor čísla
   PoS, adresy, číslo certifikátu, surovina, země původu nebo CI, aplikace se na ně zeptá v jednom
   okně. Co zůstane prázdné, bude prázdné i na PoS (a objeví se v poznámkách). Adresy a číslo

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtCore import QDate, QEvent, QObject, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDateEdit, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QMessageBox, QPushButton, QScrollArea, QSplitter, QTableView, QVBoxLayout, QWidget,
@@ -81,6 +81,44 @@ PLACEHOLDERS = {
     schema.NUMBER: "number",
     schema.INT: "whole number",
 }
+
+
+def install_check_area(view, model: SheetModel, proxy) -> None:
+    """Check a marked area at once.
+
+    Clicking the checkbox of a row inside a selection of several rows sets all selected rows
+    (the click does not change the selection); Space toggles the selected rows."""
+    if not model.checkable:
+        return
+
+    def selected_source_rows() -> list[int]:
+        return sorted({proxy.mapToSource(i).row() for i in view.selectionModel().selectedRows()})
+
+    def set_rows(rows: list[int], checked: bool) -> None:
+        model.set_all_checked([model.row_at(r) for r in rows], checked)
+
+    class AreaFilter(QObject):
+        def eventFilter(self, obj, event):
+            kind = event.type()
+            if kind == QEvent.KeyPress and event.key() == Qt.Key_Space:
+                rows = selected_source_rows()
+                if rows:
+                    set_rows(rows, not all(id(model.row_at(r)) in model.checked for r in rows))
+                    return True
+            if kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton \
+                    and event.modifiers() == Qt.NoModifier:
+                index = view.indexAt(event.position().toPoint())
+                if index.isValid() and index.column() == 0:
+                    rows = selected_source_rows()
+                    row = proxy.mapToSource(index).row()
+                    if len(rows) > 1 and row in rows:
+                        set_rows(rows, id(model.row_at(row)) not in model.checked)
+                        return True
+            return False
+
+    view._area_filter = AreaFilter(view)
+    view.installEventFilter(view._area_filter)
+    view.viewport().installEventFilter(view._area_filter)
 
 
 class FilterBar(QWidget):
@@ -225,6 +263,7 @@ class SheetTab(QWidget):
 
         self.filter_bar = FilterBar()
         layout.addWidget(self.filter_bar)
+        self._filters_host = layout              # the column filter row is added once the table exists
 
         self.splitter = QSplitter(Qt.Horizontal)
         self.model = SheetModel(None, checkable=self.checkable)
@@ -241,6 +280,11 @@ class SheetTab(QWidget):
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.doubleClicked.connect(lambda *_: self.edit_selected())
         self.splitter.addWidget(self.table)
+        from .column_filter import ColumnFilterRow
+        self.column_filters = ColumnFilterRow(self.table, skip={0} if self.checkable else set())
+        self._filters_host.addWidget(self.column_filters)
+        self.column_filters.changed.connect(self._column_filter)
+        install_check_area(self.table, self.model, self.proxy)
 
         self.side = QWidget()
         self.side.setObjectName("panel")
@@ -309,8 +353,14 @@ class SheetTab(QWidget):
             for column in range(self.model.columnCount()):
                 if self.table.columnWidth(column) > 260:
                     self.table.setColumnWidth(column, 260)
+        if len(self.column_filters.edits) + len(self.column_filters.skip) != self.model.columnCount():
+            self.column_filters.rebuild()
         for widget in (self.add_btn, self.edit_btn, self.delete_btn):
             widget.setEnabled(sheet is not None)
+        self._update_count()
+
+    def _column_filter(self, conditions: dict) -> None:
+        self.proxy.set_column_filters(conditions)
         self._update_count()
 
     def _filter(self, text: str, column) -> None:
