@@ -62,6 +62,10 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
   tranše → „PoS list“ (rozbalí seznam certifikátů na polovinu výšky detailu) → „Add certificates“
   otevře Export s touto tranší. Dvojklik na řádek seznamu otevře kartu Certificates s detailem
   řádku (označené jsou všechny řádky stejného PoS; filtry, které by ho skryly, se zruší).
+- **Příslušnost k tranši**: řádek PoS patří do tranše podle `Contract_Number` + `Tranche number`
+  (pořadí tranše pod smlouvou). Když se v detailu tranše změní smlouva nebo pořadí, aplikace nabídne
+  přesunout i řádky PoS a odkazy `Source`/`Destination`; při změně čísla smlouvy totéž pro všechny
+  její řádky PoS. Přečíslování předběžných tranší posouvá jejich vazby také.
 - **Odebrání certifikátů z tranše**: v „PoS list“ označit řádky → „Remove selected“. U prodejní
   tranše se odchozí řádky PoS smažou, objem se vrátí do zdrojových (nákupních) řádků
   (`Following PoS`), sníží se množství tranše, přepočte CI a cena a odstraní se odkazy

@@ -453,6 +453,22 @@ class TranchesTab(SheetTab):
                                                         "Save anyway?")
             if answer != QMessageBox.Yes:
                 return False
+        if not self.is_new:
+            old_c, old_n = row.get(T.CONTRACT), row.get(T.NUMBER)
+            new_c, new_n = values.get(T.CONTRACT), values.get(T.NUMBER)
+            if (norm_key(old_c), to_int(old_n)) != (norm_key(new_c), to_int(new_n)):
+                lines = register.pos_lines_of_tranche(self.state.db, old_c, old_n)
+                if lines:
+                    answer = QMessageBox.question(
+                        self, "Tranche changed",
+                        f"{len(lines)} PoS line(s) belong to {to_text(old_c)} / {to_int(old_n)}. "
+                        f"Move them to {to_text(new_c)} / {to_int(new_n)} too?\n\n"
+                        "No: the lines stay with the old contract and tranche number.",
+                        QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
+                    if answer == QMessageBox.Cancel:
+                        return False
+                    if answer == QMessageBox.Yes:
+                        register.rename_tranche(self.state.db, old_c, old_n, new_c, new_n)
         return True
 
     def after_apply(self, row: dict) -> None:
@@ -591,6 +607,7 @@ class ContractsTab(SheetTab):
                     for t in linked:
                         t[T.CONTRACT] = values.get(C.NUMBER)
                     register.rename_contract_refs(self.state.db, old, values.get(C.NUMBER))
+                    register.rename_contract_pos(self.state.db, old, values.get(C.NUMBER))
         return True
 
     def after_apply(self, row: dict) -> None:

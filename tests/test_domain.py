@@ -586,3 +586,18 @@ def test_remove_certificates_from_sales_tranche(db_path, settings, parties):
         transfer.remove_from_tranche(db, settings, incoming.tranche, [lines[0]])
     done = transfer.remove_from_tranche(db, settings, incoming.tranche, [lines[1]])
     assert lines[1][P.TRANCHE] is None and done.removed == 1
+
+
+def test_rename_tranche_moves_pos_lines(db_path):
+    db = Database(db_path).load()
+    lines = register.pos_lines_of_tranche(db, "B-001", 1)
+    assert lines
+    for t in db.tranches.rows:
+        if t.get(T.CONTRACT) == "S-001":
+            t[T.SOURCE] = "B-001#1;B-002#1"
+    moved = register.rename_tranche(db, "B-001", 1, "B-001", 5)
+    assert moved == len(lines) and register.pos_lines_of_tranche(db, "B-001", 5) == lines
+    assert not register.pos_lines_of_tranche(db, "B-001", 1)
+    assert any(t.get(T.SOURCE) == "B-001#5;B-002#1" for t in db.tranches.rows)
+    assert register.rename_contract_pos(db, "B-001", "B-009") == len(lines)
+    assert register.pos_lines_of_tranche(db, "B-009", 5) == lines

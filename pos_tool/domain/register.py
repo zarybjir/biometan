@@ -137,6 +137,37 @@ def rename_contract_refs(db: Database, old, new) -> int:
     return changed
 
 
+def rename_tranche(db: Database, old_contract, old_number, new_contract, new_number) -> int:
+    """A tranche got another contract or number: move its PoS lines and the Source/Destination
+    references with it, so the link (contract + tranche number) is kept. Returns moved PoS lines."""
+    old_c, old_n = norm_key(old_contract), to_int(old_number)
+    if old_c == norm_key(new_contract) and old_n == to_int(new_number):
+        return 0
+    lines = pos_lines_of_tranche(db, old_contract, old_number)
+    for line in lines:
+        line[P.CONTRACT] = new_contract
+        line[P.TRANCHE] = new_number
+    new_ref = f"{to_text(new_contract)}#{to_int(new_number)}"
+    for row in db.tranches.rows:
+        for column in (T.SOURCE, T.DESTINATION):
+            refs = split_refs(row.get(column))
+            moved = [new_ref if (norm_key(c), n) == (old_c, old_n) else r
+                     for r, (c, n) in ((r, parse_tranche_ref(r)) for r in refs)]
+            if moved != refs:
+                row[column] = join_refs(moved)
+    return len(lines)
+
+
+def rename_contract_pos(db: Database, old, new) -> int:
+    """Contract number changed: Contract_Number of its PoS lines. Returns changed lines."""
+    old_key, changed = norm_key(old), 0
+    for line in db.pos.rows:
+        if norm_key(line.get(P.CONTRACT)) == old_key:
+            line[P.CONTRACT] = new
+            changed += 1
+    return changed
+
+
 def position_text(contract: dict | None) -> str | None:
     side = direction(contract)
     return BUY if side == "in" else SELL if side == "out" else None
@@ -256,8 +287,10 @@ def insert_real_tranche(db: Database, contract: dict, *, month, volume, ci, deli
             db.tranches.rows.remove(first)
             action = "replaced"
         else:
-            for row in preliminary:
-                row[T.NUMBER] = (to_int(row.get(T.NUMBER)) or 0) + 1
+            for row in reversed(preliminary):        # from the end: numbers do not collide
+                old = to_int(row.get(T.NUMBER)) or 0
+                rename_tranche(db, number_key, old, number_key, old + 1)
+                row[T.NUMBER] = old + 1
             action = "inserted"
     row = build_tranche(db, contract, number, month=month, volume=volume, ci=ci,
                         preliminary=False, delivery_date=delivery_date,

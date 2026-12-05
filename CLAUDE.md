@@ -63,6 +63,9 @@ Zadání a popis karet: `README.md`.
   když v sešitu chybí, hodnoty se nezapisují.
 - `run_pos_tool.bat` spouští `pythonw` (bez konzole); chyby při startu ukáže MessageBox
   (`__main__._message_box`) a log. Parametr `console` = spuštění s konzolí.
+- Tranši identifikuje dvojice smlouva + `Tranche number` (pořadí pod smlouvou); řádek PoS do ní patří
+  přes `Contract_Number` + `Tranche number`. Při změně čísla smlouvy/tranše se řádky PoS a odkazy
+  Source/Destination přesouvají (`register.rename_tranche`, `rename_contract_pos`).
 - Odebrání řádků z tranše: `transfer.remove_from_tranche` (vrací objem zdrojům, `register.remove_link`).
 - Rozvržení: `ui/layout.py` (`capture`/`apply`/`reset`), uloží se jen tlačítkem v Settings
   (`settings["layout"]`), widgety se párují podle pořadí v okně.
