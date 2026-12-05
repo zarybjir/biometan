@@ -3,14 +3,12 @@ from __future__ import annotations
 
 from datetime import datetime
 
-import pandas as pd
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QSpinBox, QTableView, QVBoxLayout,
     QWidget,
 )
 
-from ..domain import analytics
 from .models import FrameModel
 from .state import AppState
 from .theme import style_table
@@ -61,7 +59,8 @@ class RangePicker(QWidget):
         self.end.dateChanged.connect(slot)
 
 
-def with_total(frame: pd.DataFrame, label_column: str) -> pd.DataFrame:
+def with_total(frame, label_column: str):
+    import pandas as pd
     if frame.empty:
         return frame
     numeric = frame.select_dtypes("number").sum()
@@ -116,7 +115,20 @@ class OverviewTab(QWidget):
         state.data_changed.connect(self.refresh)
         self.refresh()
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if getattr(self, "_stale", True):
+            self.refresh()
+
     def refresh(self) -> None:
+        """Computed only while the tab is visible (pandas is loaded on first use)."""
+        if not self.isVisible():
+            self._stale = True
+            return
+        self._stale = False
+        import pandas as pd
+
+        from ..domain import analytics
         db = self.state.db
         if db is None:
             for value in self.values.values():
@@ -173,7 +185,19 @@ class PredictionTab(QWidget):
         state.data_changed.connect(self.refresh)
         self.refresh()
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if getattr(self, "_stale", True):
+            self.refresh()
+
     def refresh(self) -> None:
+        if not self.isVisible():
+            self._stale = True
+            return
+        self._stale = False
+        import pandas as pd
+
+        from ..domain import analytics
         db = self.state.db
         if db is None:
             self.model.set_frame(pd.DataFrame())

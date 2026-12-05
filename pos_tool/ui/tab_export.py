@@ -463,6 +463,28 @@ class ExportTab(QWidget):
             QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
         return answer == QMessageBox.Yes
 
+    def watch_pdf(self, jobs: list) -> None:
+        """Report background PDF exports in the status bar (polled in the UI thread)."""
+        from PySide6.QtCore import QTimer
+        timer = QTimer(self)
+        window = self.window()
+
+        def check() -> None:
+            if not all(future.done() for _, future in jobs):
+                return
+            timer.stop()
+            failed = [(path, future.exception()) for path, future in jobs if future.exception() is not None]
+            if hasattr(window, "statusBar"):
+                text = (f"PDF ready: {', '.join(p.with_suffix('.pdf').name for p, _ in jobs)}" if not failed
+                        else f"PDF failed: {failed[0][0].name}")
+                window.statusBar().showMessage(text, 15000)
+            if failed:
+                QMessageBox.warning(self, "PDF export",
+                                    "\n".join(f"{path.name}: {exc}" for path, exc in failed)
+                                    + "\n\nThe xlsx certificates were created.")
+        timer.timeout.connect(check)
+        timer.start(300)
+
     def run_transfer(self) -> None:
         if self.current is None or self.state.db is None:
             return
@@ -514,10 +536,11 @@ class ExportTab(QWidget):
         lines = [f"PoS issued: {', '.join(result.pos_numbers)}",
                  f"Tranche {to_int(result.tranche.get(T.NUMBER))} of contract {target} ({result.tranche_action})."]
         notes = list(result.warnings)
+        pdf_jobs: list = []
         if generate:
             for number, rows in by_number.items():
                 try:
-                    path, warnings = certificate.generate(rows, self.state.settings)
+                    path, warnings = certificate.generate(rows, self.state.settings, pdf_jobs=pdf_jobs)
                     lines.append(f"File: {path}")
                     notes += [f"{number}: {w}" for w in warnings]
                 except Exception as exc:
@@ -527,6 +550,10 @@ class ExportTab(QWidget):
         method = f", {db.save_method}" if db is not None and db.save_method else ""
         lines += ["", f"Time: preparation {prepared - started:.1f} s (includes your answers), "
                       f"saving {saved - prepared:.1f} s{method}, certificates {done - saved:.1f} s"]
+        if pdf_jobs:
+            lines.append(f"PDF ({len(pdf_jobs)}) is being created in the background; "
+                         "the status bar shows when it is ready.")
+            self.watch_pdf(pdf_jobs)
         if db is not None and db.save_note:
             notes.append(f"Saving: {db.save_note}")
         if notes:

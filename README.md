@@ -119,6 +119,11 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
   Ovladač musí mít stejnou bitovou verzi jako Python (64bit). Když chybí, ve stavovém řádku je
   „fallback used“ a ukládá se přes Excel; doinstalovat jde „Microsoft Access Database Engine 2016
   Redistributable“ (x64).
+- **Rychlost startu a exportu**: Overview a Prediction se počítají (a knihovna pandas načítá) až
+  při otevření karty. Hned po startu se na pozadí spustí skrytý Excel, takže první uložení ani první
+  PDF nečekají na jeho start (stav ve stavovém řádku: „Excel ready“). Při ukládání přes Excel okno
+  nezamrzne, jen se nedá klikat. PDF certifikátů po exportu vzniká na pozadí – výsledek exportu se
+  ukáže hned a stavový řádek oznámí „PDF ready“. Stavový řádek ukazuje i dobu startu aplikace.
 - **Diagnostika** (Settings → Run diagnostics): na dočasné kopii databáze vyzkouší uložení přes SQL,
   Excel a openpyxl, certifikát a PDF a změří časy. Databáze se nemění. Zprávu jde zkopírovat
   (Copy report) a uloží se i do `pos_tool_diagnostics.txt` vedle aplikace.

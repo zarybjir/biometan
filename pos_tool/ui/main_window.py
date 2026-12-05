@@ -111,6 +111,7 @@ class MainWindow(QMainWindow):
         super().showEvent(event)
         if not getattr(self, "_shown", False):
             self._shown = True
+            self._prewarm_excel()
             saved = self.state.settings.get("layout")
             if saved:
                 from PySide6.QtCore import QTimer
@@ -122,6 +123,37 @@ class MainWindow(QMainWindow):
                 from PySide6.QtWidgets import QMessageBox
                 QTimer.singleShot(0, lambda: QMessageBox.warning(
                     self, "Database not loaded", self.state.load_error or "Unknown error."))
+
+    def _prewarm_excel(self) -> None:
+        """Start the hidden Excel in the background, so the first save / PDF does not wait for it."""
+        from PySide6.QtCore import QTimer
+
+        from .. import excel_thread
+        excel_thread.waiter = _wait_responsive
+        settings = self.state.settings
+        needed = (str(self.state.db.path).lower().endswith(".xlsb") if self.state.db is not None else False) \
+            or settings.get("pdf_export") == "excel" or settings.get("save_method") == "excel"
+        if not needed or settings.get("prewarm_excel") is False:
+            return
+
+        def start() -> None:
+            future = excel_thread.prewarm()
+            if future is None:
+                return
+            self.excel_state = "starting Excel in the background…"
+            self.update_status()
+
+            timer = QTimer(self)
+
+            def check() -> None:            # polled in the UI thread
+                if not future.done():
+                    return
+                timer.stop()
+                self.excel_state = "Excel ready" if future.exception() is None else "Excel could not be started"
+                self.update_status()
+            timer.timeout.connect(check)
+            timer.start(250)
+        QTimer.singleShot(300, start)          # after the window is painted
 
     def _confirm_settings(self) -> bool:
         """Offer to save unsaved settings. Returns False to stay on the Settings tab."""
@@ -179,4 +211,29 @@ class MainWindow(QMainWindow):
             text += f"  |  fallback used: {db.save_note[:200]}"
         if self.state.parties_error:
             text += f"  |  counterparty list: {self.state.parties_error}"
+        if getattr(self, "started_in", None):
+            text += f"  |  app started in {self.started_in:.1f} s"
+        excel = getattr(self, "excel_state", "")
+        if excel:
+            text += f"  |  {excel}"
         self.status.setText(text)
+
+
+def _wait_responsive(future) -> None:
+    """Wait for work in the Excel thread; the window keeps painting (no user input meanwhile)."""
+    from PySide6.QtCore import QEventLoop, Qt
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance()
+    if app is None:
+        future.result()
+        return
+    QGuiApplication.setOverrideCursor(Qt.WaitCursor)
+    from concurrent.futures import wait
+    try:
+        while not future.done():
+            app.processEvents(QEventLoop.ExcludeUserInputEvents, 50)
+            wait([future], timeout=0.03)
+    finally:
+        QGuiApplication.restoreOverrideCursor()
+

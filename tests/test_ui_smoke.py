@@ -281,3 +281,14 @@ def test_change_quantity_dialog(window, monkeypatch):
     saved = Database(db).load()
     line = next(r for r in saved.pos.rows if r.get("Contract_Number") == "S-001")
     assert line["Quantity HHV"] == pytest.approx(before - 100)
+
+
+def test_analytics_computed_when_shown(window):
+    import sys
+    win, _, _ = window
+    win.tabs.setCurrentWidget(win.overview_tab)
+    QApplication.processEvents()
+    assert win.overview_tab.model.rowCount() > 0 and "pandas" in sys.modules
+    win.tabs.setCurrentWidget(win.prediction_tab)
+    QApplication.processEvents()
+    assert win.prediction_tab.model.rowCount() > 0

@@ -5,20 +5,20 @@ rem Missing packages are installed into the user profile (pip --user).
 setlocal
 cd /d "%~dp0"
 
+rem One quick check (no package is loaded, only looked up): Python version, packages, pythonw.
+set "CHECK=import sys, struct, os, importlib.util as u; ok = sys.version_info >= (3, 9) and struct.calcsize('P') == 8; miss = [m for m in ('PySide6', 'openpyxl', 'pyxlsb', 'lxml', 'pandas', 'python_calamine') if u.find_spec(m) is None]; w = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe'); print('OK' if ok else 'BADPY', 'MISSING' if miss else 'READY', w if os.path.exists(w) else '-')"
 set "PY="
-py -3 -c "import sys" >nul 2>&1
-if not errorlevel 1 set "PY=py -3"
-if not defined PY (
-    python -c "import sys" >nul 2>&1
-    if not errorlevel 1 set "PY=python"
-)
+set "STATE="
+for /f "tokens=1,2,* delims= " %%a in ('py -3 -c "%CHECK%" 2^>nul') do (set "PY=py -3" & set "STATE=%%a %%b" & set "PYW=%%c")
+if not defined PY for /f "tokens=1,2,* delims= " %%a in ('python -c "%CHECK%" 2^>nul') do (set "PY=python" & set "STATE=%%a %%b" & set "PYW=%%c")
 if not defined PY goto :no_python
+if "%STATE:~0,5%"=="BADPY" (
+    %PY% -c "import sys, struct; print('Python', sys.version.split()[0], struct.calcsize('P') * 8, 'bit:', sys.executable)"
+    goto :bad_python
+)
+if "%PYW%"=="-" set "PYW="
 
-%PY% -c "import sys, struct; print('Python', sys.version.split()[0], struct.calcsize('P') * 8, 'bit:', sys.executable); sys.exit(0 if sys.version_info >= (3, 9) and struct.calcsize('P') == 8 else 1)"
-if errorlevel 1 goto :bad_python
-
-%PY% -c "import PySide6, openpyxl, pyxlsb, lxml, pandas, python_calamine" >nul 2>&1
-if errorlevel 1 (
+if "%STATE%"=="OK MISSING" (
     echo Installing packages into the user profile, this takes a few minutes...
     %PY% -m pip install --user -r requirements.txt
     if errorlevel 1 goto :pip_failed
@@ -29,8 +29,6 @@ if errorlevel 1 (
 rem Without a console window: pythonw next to python.exe; the console closes right away.
 rem "run_pos_tool.bat console" keeps the console (start-up messages, for troubleshooting).
 if /i "%~1"=="console" goto :console
-set "PYW="
-for /f "delims=" %%i in ('%PY% -c "import os, sys; p = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe'); print(p if os.path.exists(p) else '')"') do set "PYW=%%i"
 if defined PYW (
     start "" "%PYW%" -m pos_tool %*
     exit /b 0

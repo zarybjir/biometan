@@ -412,7 +412,8 @@ class Database:
                 if writer == "sql":
                     self._write_sql(changed, backup)
                 elif writer == "excel":
-                    self._write_xlwings(changed)
+                    from . import excel_thread
+                    excel_thread.call(self._write_xlwings, changed)
                 elif writer == "openpyxl":
                     self._write_openpyxl(changed)
                 else:

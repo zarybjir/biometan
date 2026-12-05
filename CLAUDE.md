@@ -61,6 +61,12 @@ Zadání a popis karet: `README.md`.
 - Vazby tranší: `register.link_tranches` (Source/Destination, `<smlouva>#<tranše>`, `;`),
   `add_to_tranche` (přičtení objemu, vážené CI), `rename_contract_refs`. Sloupce jsou volitelné –
   když v sešitu chybí, hodnoty se nezapisují.
+- Excel automatizace (uložení přes xlwings, PDF) běží jen ve vlákně `excel_thread` (COM objekty patří
+  vláknu). Po startu se skrytý Excel spustí na pozadí (`prewarm`), UI čeká přes `excel_thread.waiter`
+  (okno se překresluje). PDF po exportu: `certificate.generate(..., pdf_jobs=[])` vrátí hned, stav
+  ve stavovém řádku. Excel se zavírá v `aboutToQuit` → `excel_thread.shutdown`.
+- Rychlý start: pandas se načítá až při zobrazení Overview/Prediction (nic v UI ho neimportuje
+  na úrovni modulu); `run_pos_tool.bat` kontroluje balíčky přes `find_spec` jedním voláním Pythonu.
 - `run_pos_tool.bat` spouští `pythonw` (bez konzole); chyby při startu ukáže MessageBox
   (`__main__._message_box`) a log. Parametr `console` = spuštění s konzolí.
 - Tranši identifikuje dvojice smlouva + `Tranche number` (pořadí pod smlouvou); řádek PoS do ní patří

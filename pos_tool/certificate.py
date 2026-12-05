@@ -354,7 +354,10 @@ def safe_filename(text: str) -> str:
     return re.sub(r'[\\/:*?"<>|]+', "_", text).strip() or "PoS"
 
 
-def generate(lines: list[dict], settings: Settings, output_dir: str | Path | None = None) -> tuple[Path, list[str]]:
+def generate(lines: list[dict], settings: Settings, output_dir: str | Path | None = None,
+             pdf_jobs: list | None = None) -> tuple[Path, list[str]]:
+    """Fill the template. With ``pdf_jobs`` (a list) the Excel PDF export runs in the background:
+    (path, future) is appended and the function returns right after the xlsx is written."""
     template = settings.template()
     if not template.exists():
         raise FileNotFoundError(f"Template not found: {template}")
@@ -364,7 +367,10 @@ def generate(lines: list[dict], settings: Settings, output_dir: str | Path | Non
     path = fill_template(template, folder / f"{safe_filename(number)}.xlsx", data)
     warnings = list(data.warnings)
     mode = settings.get("pdf_export", "none")
-    if mode and mode != "none":
+    if mode == "excel" and pdf_jobs is not None:
+        from . import excel_thread
+        pdf_jobs.append((path, excel_thread.submit(_export_pdf_excel, path, path.with_suffix(".pdf"))))
+    elif mode and mode != "none":
         try:
             export_pdf(path, mode)
         except Exception as exc:  # PDF is optional, the xlsx is the result
@@ -388,9 +394,7 @@ def _excel_app():  # pragma: no cover - Windows + Excel only
     _EXCEL = xw.App(visible=False, add_book=False)
     _EXCEL.display_alerts = False
     _EXCEL.screen_updating = False
-    import atexit
-    atexit.register(close_excel)
-    return _EXCEL
+    return _EXCEL                     # closed by excel_thread.shutdown when the app ends
 
 
 def close_excel() -> None:  # pragma: no cover - Windows + Excel only
@@ -413,15 +417,20 @@ def export_pdf(xlsx: Path, mode: str) -> Path:
                        check=True, capture_output=True, timeout=180)
         return pdf
     if mode == "excel":  # pragma: no cover - Windows + Excel only
-        app = _excel_app()
-        book = app.books.open(str(xlsx), update_links=False, read_only=True)
-        try:
-            # ExportAsFixedFormat on the form sheet only; xlwings' to_pdf hides the other sheets,
-            # which Excel refuses ("Unable to set the Visible property of the Worksheet class")
-            book.api.Worksheets(SHEET_NAME).ExportAsFixedFormat(0, str(pdf))
-        finally:
-            book.close()
-        if not pdf.exists():
-            raise RuntimeError("Excel did not create the PDF file.")
-        return pdf
+        from . import excel_thread
+        return excel_thread.call(_export_pdf_excel, xlsx, pdf)
     raise ValueError(f"Unknown PDF export mode: {mode}")
+
+
+def _export_pdf_excel(xlsx: Path, pdf: Path) -> Path:  # pragma: no cover - Windows + Excel only
+    app = _excel_app()
+    book = app.books.open(str(xlsx), update_links=False, read_only=True)
+    try:
+        # ExportAsFixedFormat on the form sheet only; xlwings' to_pdf hides the other sheets,
+        # which Excel refuses ("Unable to set the Visible property of the Worksheet class")
+        book.api.Worksheets(SHEET_NAME).ExportAsFixedFormat(0, str(pdf))
+    finally:
+        book.close()
+    if not pdf.exists():
+        raise RuntimeError("Excel did not create the PDF file.")
+    return pdf

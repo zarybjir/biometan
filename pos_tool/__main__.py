@@ -100,6 +100,10 @@ def main(argv: list[str] | None = None) -> int:
     window.raise_()
     window.activateWindow()
     step("Window open - this console can stay in the background, closing it closes the app")
+    from . import excel_thread
+    app.aboutToQuit.connect(excel_thread.shutdown)
+    window.started_in = time.perf_counter() - _START
+    window.update_status()
     result = app.exec()
     step(f"Closed (exit code {result})")
     return result

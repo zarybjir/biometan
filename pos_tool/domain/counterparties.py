@@ -83,6 +83,17 @@ class CounterpartyList:
 
 
 def _read_matrix(file: Path, sheet: str | None) -> list[list]:
+    if file.suffix.lower() in (".xlsx", ".xlsm", ".xlsb", ".xls"):
+        try:                                  # fast reader (Rust), same as the database
+            from python_calamine import CalamineWorkbook
+            wb = CalamineWorkbook.from_path(str(file))
+            try:
+                ws = wb.get_sheet_by_name(sheet) if sheet else wb.get_sheet_by_index(0)
+                return [[None if v == "" else v for v in row] for row in ws.to_python(skip_empty_area=False)]
+            finally:
+                getattr(wb, "close", lambda: None)()
+        except ImportError:
+            pass
     if file.suffix.lower() == ".xlsb":
         from pyxlsb import open_workbook
         with open_workbook(str(file)) as wb:

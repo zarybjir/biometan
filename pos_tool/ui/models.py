@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from datetime import datetime
 
-import pandas as pd
 from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt
 
 from .. import schema
@@ -223,25 +222,28 @@ class FilterProxy(QSortFilterProxyModel):
 class FrameModel(QAbstractTableModel):
     """Read-only pandas DataFrame model."""
 
-    def __init__(self, frame: pd.DataFrame | None = None, formats: dict | None = None):
+    def __init__(self, frame=None, formats: dict | None = None):
         super().__init__()
-        self.frame = frame if frame is not None else pd.DataFrame()
+        self.frame = frame                # pandas.DataFrame or None (pandas is loaded on first use)
         self.formats = formats or {}
 
-    def set_frame(self, frame: pd.DataFrame) -> None:
+    def set_frame(self, frame) -> None:
         self.beginResetModel()
         self.frame = frame
         self.endResetModel()
 
     def rowCount(self, parent=QModelIndex()):
-        return 0 if parent.isValid() else len(self.frame)
+        return 0 if parent.isValid() or self.frame is None else len(self.frame)
 
     def columnCount(self, parent=QModelIndex()):
-        return 0 if parent.isValid() else len(self.frame.columns)
+        return 0 if parent.isValid() or self.frame is None else len(self.frame.columns)
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if self.frame is None:
+            return None
         if role == Qt.TextAlignmentRole and orientation == Qt.Horizontal and len(self.frame.columns) > section:
-            numeric = pd.api.types.is_numeric_dtype(self.frame[self.frame.columns[section]])
+            from pandas.api.types import is_numeric_dtype
+            numeric = is_numeric_dtype(self.frame[self.frame.columns[section]])
             return int((Qt.AlignRight if numeric else Qt.AlignLeft) | Qt.AlignVCenter)
         if role != Qt.DisplayRole:
             return None
@@ -250,17 +252,17 @@ class FrameModel(QAbstractTableModel):
         return None
 
     def data(self, index, role=Qt.DisplayRole):
-        if not index.isValid():
+        if not index.isValid() or self.frame is None:
             return None
         value = self.frame.iat[index.row(), index.column()]
         column = self.frame.columns[index.column()]
         if role == Qt.DisplayRole:
-            if isinstance(value, pd.Timestamp):
+            if hasattr(value, "strftime"):
                 return value.strftime("%m/%Y")
             if isinstance(value, float):
                 decimals = self.formats.get(column, 2)
                 return f"{value:,.{decimals}f}".replace(",", " ")
-            return "" if value is None or (isinstance(value, float) and pd.isna(value)) else str(value)
+            return "" if value is None or (isinstance(value, float) and value != value) else str(value)
         if role == Qt.TextAlignmentRole and isinstance(value, (int, float)) and not isinstance(value, bool):
             return int(Qt.AlignRight | Qt.AlignVCenter)
         if role == Qt.FontRole and str(self.frame.iat[index.row(), 0]) == "Total":

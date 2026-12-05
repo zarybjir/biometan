@@ -652,3 +652,16 @@ def test_contract_valid():
     assert register.contract_valid({C.END: datetime(2026, 3, 31)}, datetime(2026, 3, 1))
     assert not register.contract_valid({C.END: datetime(2026, 4, 1)}, datetime(2026, 4, 1))
     assert register.contract_valid({}, datetime(2030, 1, 1))
+
+
+def test_counterparty_list_from_xlsx(tmp_path):
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Name", "Code", "Address", "Cert", "Valid"])
+    ws.append(["Alpha s.r.o.", "ALP", "Street 1", "EU-ISCC-1", datetime(2027, 1, 31)])
+    wb.save(tmp_path / "cp.xlsx")
+    parties = CounterpartyList.load({"path": str(tmp_path / "cp.xlsx"), "header_row": 1,
+                                     "columns": {"name": "Name", "code": "Code", "address": "Address",
+                                                 "certificate": "Cert", "valid_to": "Valid"}})
+    party = parties.find("alp")
+    assert party is not None and party.certificate == "EU-ISCC-1" and party.address == "Street 1"
