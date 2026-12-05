@@ -573,3 +573,82 @@ def remove_from_tranche(db: Database, settings: Settings, tranche: dict, lines: 
             if src is not None:
                 register.remove_link(src, T.DESTINATION, mine)
     return RemoveResult(removed, round(volume, 3), gone_numbers, returned, not remaining, zeroed)
+
+
+# ------------------------------------------------------- changing line quantities
+@dataclass
+class QuantityChange:
+    line: dict
+    hhv: float                        # new HHV of the line
+
+
+def available_for(db: Database, settings: Settings, line: dict) -> float:
+    """How much the line of an issued PoS can grow: the free volume of its source line(s)."""
+    coefficient = settings.default("hhv_lhv_coefficient")
+    index = TransferIndex(db, coefficient)
+    by_ref = {norm_key(line_ref(r)): r for r in db.pos.rows}
+    sources = [by_ref.get(norm_key(ref)) for ref in split_refs(line.get(P.PREVIOUS))]
+    sources = [s for s in sources if s is not None]
+    if len(sources) != 1:
+        return 0.0
+    return index.remaining(sources[0])
+
+
+def set_line_quantities(db: Database, settings: Settings, tranche: dict,
+                        changes: list[QuantityChange]) -> RemoveResult:
+    """Change HHV of lines of issued PoS in a sales tranche (return part of the volume to the
+    source, or take more from it). Sn, emissions and CI stay. Lines set to 0 stay in the PoS;
+    a PoS with no line with quantity left ends as a whole (remove_from_tranche)."""
+    contract = register.find_contract(db, tranche.get(T.CONTRACT))
+    if register.direction(contract) != "out":
+        raise TransferError("Quantities of incoming PoS lines cannot be changed here.")
+    coefficient_default = settings.default("hhv_lhv_coefficient")
+    key, number = norm_key(tranche.get(T.CONTRACT)), to_int(tranche.get(T.NUMBER))
+    delta, returned = 0.0, []
+    by_ref = {norm_key(line_ref(r)): r for r in db.pos.rows}
+    for change in changes:
+        line = change.line
+        if norm_key(line.get(P.CONTRACT)) != key or to_int(line.get(P.TRANCHE)) != number:
+            raise TransferError(f"{line_ref(line)} does not belong to this tranche.")
+        old = line_hhv(line, coefficient_default)
+        new = max(round(change.hhv, 3), 0.0)
+        if new > old + EPS:
+            free = available_for(db, settings, line)
+            if new - old > free + ROUNDING:
+                raise TransferError(f"{line_ref(line)}: {new - old:.3f} MWh more requested, "
+                                    f"{free:.3f} MWh free in the source line.")
+        if abs(new - old) <= EPS:
+            continue
+        coefficient = to_float(line.get(P.COEFFICIENT)) or coefficient_default
+        lhv = round(new / coefficient, 3)
+        line[P.HHV] = new
+        line[P.LHV] = lhv
+        line[P.MJ] = round(lhv * 3600, 3)
+        delta += new - old
+        for ref in split_refs(line.get(P.PREVIOUS)):
+            source = by_ref.get(norm_key(ref))
+            if source is not None:
+                src = register.find_tranche(db, source.get(P.CONTRACT), source.get(P.TRANCHE))
+                if src is not None and register.tranche_ref(src) not in returned:
+                    returned.append(register.tranche_ref(src))
+    tranche[T.QUANTITY] = round(max((to_float(tranche.get(T.QUANTITY)) or 0.0) + delta, 0.0), 3)
+    # a PoS whose lines are all zero now ends as a whole
+    lines = register.pos_lines_of_tranche(db, tranche.get(T.CONTRACT), number)
+    groups: dict[str, list[dict]] = {}
+    for line in lines:
+        groups.setdefault(norm_key(line.get(P.NUMBER)), []).append(line)
+    empty = [r for g in groups.values() if all(line_hhv(r, coefficient_default) <= EPS for r in g) for r in g]
+    gone: list[str] = []
+    if empty:
+        result = remove_from_tranche(db, settings, tranche, empty)
+        gone = result.pos_numbers
+    remaining = register.pos_lines_of_tranche(db, tranche.get(T.CONTRACT), number)
+    ci = tranche_ci(remaining, coefficient_default)
+    if ci is not None:
+        tranche[T.CI] = ci
+    price = register.unit_price(contract, tranche.get(T.CI)) if contract else None
+    if price is not None:
+        tranche[T.UNIT_PRICE] = price
+    register.update_tranche_value(tranche)
+    return RemoveResult(len(empty), round(-delta, 3), gone, returned, not remaining,
+                        sum(1 for c in changes if c.hhv <= EPS))

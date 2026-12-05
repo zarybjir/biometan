@@ -254,3 +254,30 @@ def test_save_and_reset_layout(window):
     assert certs.filter_bar.search.text() == "CZ" and certs.direction.currentIndex() == 2
     assert certs.column_filters.edits[3].text() == ">5" and not win.tranches_tab.show_preliminary.isChecked()
     win.close()
+
+
+def test_change_quantity_dialog(window, monkeypatch):
+    from pos_tool.ui.tabs_sheets import QuantityDialog
+    from PySide6.QtWidgets import QDialog
+    win, db, _ = window
+    export = win.export_tab
+    export.month.setDate(QDate(2026, 11, 1))
+    export.load()
+    export.tree.setCurrentItem(export.tree.topLevelItem(0))
+    export.lines.item(0, 0).setCheckState(Qt.Checked)
+    export.run_transfer()
+    tab = win.tranches_tab
+    row = next(r for r in tab.sheet.rows if r.get("Contract number") == "S-001" and r.get("Preliminary") == "no")
+    tab.open_editor(row, False)
+    assert tab.quantity_btn.isEnabled()
+    before = tab.cert_lines[0]["Quantity HHV"]
+
+    def exec_(dialog):
+        dialog.spins[0].setValue(before - 100)
+        return QDialog.Accepted
+    monkeypatch.setattr(QuantityDialog, "exec", exec_)
+    tab.certs.selectRow(0)
+    tab.change_quantities()
+    saved = Database(db).load()
+    line = next(r for r in saved.pos.rows if r.get("Contract_Number") == "S-001")
+    assert line["Quantity HHV"] == pytest.approx(before - 100)

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
+    QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
     QMessageBox, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
@@ -293,6 +293,11 @@ class TranchesTab(SheetTab):
         self.remove_certs_btn = button("Remove selected", variant="danger",
                                        tooltip="Remove the selected PoS lines from this tranche")
         self.remove_certs_btn.clicked.connect(self.remove_certificates)
+        self.quantity_btn = button("Change quantity",
+                                   tooltip="Change HHV of the selected lines: return part of the volume to "
+                                           "the source tranche or take more from it")
+        self.quantity_btn.clicked.connect(self.change_quantities)
+        head.addWidget(self.quantity_btn)
         head.addWidget(self.remove_certs_btn)
         head.addWidget(self.add_certs_btn)
         box.addLayout(head)
@@ -322,6 +327,7 @@ class TranchesTab(SheetTab):
     def _toggle_certs(self, expanded: bool) -> None:
         self.certs.setVisible(expanded)
         self.remove_certs_btn.setVisible(expanded)
+        self.quantity_btn.setVisible(expanded)
         self.certs_toggle.setText(("▾ " if expanded else "▸ ") + "PoS list")
         if expanded:
             self.certs_box.setMaximumHeight(16777215)
@@ -338,6 +344,7 @@ class TranchesTab(SheetTab):
             self.certs_label.setText("")
             self.add_certs_btn.setEnabled(False)
             self.remove_certs_btn.setEnabled(False)
+            self.quantity_btn.setEnabled(False)
             return
         lines = sorted(register.pos_lines_of_tranche(self.state.db, row.get(T.CONTRACT), row.get(T.NUMBER)),
                        key=lambda r: (norm_key(r.get(P.NUMBER)), to_int(r.get(P.LINE)) or 0))
@@ -364,12 +371,57 @@ class TranchesTab(SheetTab):
         real = not register.is_preliminary(row)
         self.add_certs_btn.setEnabled(outgoing and real)
         self.remove_certs_btn.setEnabled(bool(lines))
+        self.quantity_btn.setEnabled(bool(lines) and outgoing)
+        self.quantity_btn.setToolTip(self.quantity_btn.toolTip() if outgoing else
+                                     "Only for tranches of sales contracts (issued PoS)")
         self.add_certs_btn.setToolTip("Open Export with this tranche as the target" if outgoing and real else
                                       "Only for real tranches of sales contracts")
 
     def _open_certificate(self, row: int, _column: int = 0) -> None:
         if self.on_open_certificate is not None and 0 <= row < len(self.cert_lines):
             self.on_open_certificate(self.cert_lines[row])
+
+    def change_quantities(self) -> None:
+        if self.current is None:
+            return
+        rows = sorted({i.row() for i in self.certs.selectedIndexes()})
+        lines = [self.cert_lines[r] for r in rows if r < len(self.cert_lines)] or list(self.cert_lines)
+        if not lines:
+            return
+        dialog = QuantityDialog(self.state, lines, self)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        changes = dialog.changes()
+        if not changes:
+            return
+        tranche = self.current
+        try:
+            result = transfer.set_line_quantities(self.state.db, self.state.settings, tranche, changes)
+        except Exception as exc:
+            self.state.discard()
+            QMessageBox.warning(self, "Change quantity", str(exc))
+            return
+        deleted = False
+        if result.empty and QMessageBox.question(
+                self, "Change quantity",
+                "The tranche has no PoS lines left. Delete the tranche too?") == QMessageBox.Yes:
+            self.state.db.tranches.rows = [t for t in self.state.db.tranches.rows if t is not tranche]
+            deleted = True
+        if not self.state.save(self):
+            return
+        if result.volume > 0:
+            text = [f"{fmt_number(result.volume)} MWh returned to the source tranches."]
+        else:
+            text = [f"{fmt_number(-result.volume)} MWh more taken from the source tranches."]
+        if result.pos_numbers:
+            text.append("PoS with no quantity left were removed: " + ", ".join(result.pos_numbers) + ".")
+        text.append("Generate the certificate again to get the changed quantities into the document.")
+        if deleted:
+            self.close_editor()
+        elif self.current is not None:
+            self.editor.load(self.current)
+            self.on_editor_opened()
+        QMessageBox.information(self, "Change quantity", "\n".join(text))
 
     def remove_certificates(self) -> None:
         if self.current is None:
@@ -479,6 +531,72 @@ class TranchesTab(SheetTab):
 
     def after_apply(self, row: dict) -> None:
         register.update_tranche_value(row)
+
+
+class QuantityDialog(QDialog):
+    """New HHV per line; the range is 0 .. current + free volume of the source line."""
+
+    def __init__(self, state, lines: list[dict], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Change quantity")
+        self.lines = lines
+        self.spins: list[QDoubleSpinBox] = []
+        layout = QVBoxLayout(self)
+        note = QLabel("Sn, emissions and CI of the PoS stay. 0 keeps the line in the PoS with zero quantity; "
+                      "a PoS with no quantity left is removed.")
+        note.setWordWrap(True)
+        note.setObjectName("muted")
+        layout.addWidget(note)
+        table = QTableWidget(len(lines), 6)
+        table.setHorizontalHeaderLabels(["PoS", "Line", "Feedstock", "HHV now", "Free in source", "New HHV"])
+        table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        style_table(table, row_height=30)
+        for r, line in enumerate(lines):
+            current = transfer.line_hhv(line, state.settings.default("hhv_lhv_coefficient"))
+            free = transfer.available_for(state.db, state.settings, line)
+            values = [to_text(line.get(P.NUMBER)) or "", to_text(line.get(P.LINE)) or "",
+                      to_text(line.get(P.FEEDSTOCK)) or "", fmt_number(current, 3), fmt_number(free, 3)]
+            for c, text in enumerate(values):
+                item = QTableWidgetItem(text)
+                if c in (1, 3, 4):
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                table.setItem(r, c, item)
+            spin = QDoubleSpinBox()
+            spin.setDecimals(3)
+            spin.setRange(0, round(current + free, 3))
+            spin.setValue(round(current, 3))
+            spin.setButtonSymbols(QDoubleSpinBox.NoButtons)
+            spin.setAlignment(Qt.AlignRight)
+            spin.setObjectName("cellEditor")
+            spin.valueChanged.connect(self._update)
+            spin.setProperty("current", current)
+            table.setCellWidget(r, 5, spin)
+            self.spins.append(spin)
+        table.resizeColumnsToContents()
+        table.setColumnWidth(5, 130)
+        table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        layout.addWidget(table, 1)
+        self.summary = QLabel()
+        layout.addWidget(self.summary)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+        self.resize(820, min(160 + 34 * len(lines), 600))
+        self._update()
+
+    def changes(self) -> list:
+        return [transfer.QuantityChange(line, spin.value()) for line, spin in zip(self.lines, self.spins)
+                if abs(spin.value() - round(spin.property("current"), 3)) > 1e-9]
+
+    def _update(self) -> None:
+        delta = sum(spin.value() - round(spin.property("current"), 3) for spin in self.spins)
+        if abs(delta) < 1e-9:
+            self.summary.setText("No change.")
+        elif delta < 0:
+            self.summary.setText(f"{fmt_number(-delta, 3)} MWh return to the source tranches.")
+        else:
+            self.summary.setText(f"{fmt_number(delta, 3)} MWh more taken from the source tranches.")
 
 
 # ================================================================= Contracts

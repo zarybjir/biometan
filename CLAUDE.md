@@ -69,6 +69,8 @@ Zadání a popis karet: `README.md`.
 - Odebrání řádků z tranše: `transfer.remove_from_tranche` (vrací objem zdrojům, `register.remove_link`).
   PoS se nerozděluje: část řádků víceřádkového PoS se jen vynuluje (množství 0, `Sn` a CI beze změny);
   bez řádku s množstvím PoS zaniká celý.
+  Změna množství řádků vydaného PoS: `transfer.set_line_quantities` (navýšení jen z volného
+  objemu zdrojového řádku, `available_for`).
   CI PoS = vážené `Sn` (`transfer.pos_ci`), CI tranše = CI PoS vážené objemem (`transfer.tranche_ci`).
 - Rozvržení: `ui/layout.py` (`capture`/`apply`/`reset`), uloží se jen tlačítkem v Settings
   (`settings["layout"]`), widgety se párují podle pořadí v okně.

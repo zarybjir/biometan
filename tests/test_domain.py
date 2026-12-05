@@ -616,3 +616,29 @@ def test_rename_tranche_moves_pos_lines(db_path):
     assert any(t.get(T.SOURCE) == "B-001#5;B-002#1" for t in db.tranches.rows)
     assert register.rename_contract_pos(db, "B-001", "B-009") == len(lines)
     assert register.pos_lines_of_tranche(db, "B-009", 5) == lines
+
+
+def test_change_line_quantities(db_path, settings, parties):
+    db = Database(db_path).load()
+    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+    lines = incoming.lines
+    result = transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
+                               selections=[transfer.Selection(lines[0], 300.0), transfer.Selection(lines[1], 100.0)],
+                               target_contract_number="S-001", issue_date=datetime(2026, 12, 3),
+                               decide=lambda *_: True)
+    sale, out = result.tranche, result.new_rows
+    sn = out[0][P.SN]
+    # return part of line 1, take more for line 2
+    transfer.set_line_quantities(db, settings, sale, [transfer.QuantityChange(out[0], 250.0),
+                                                      transfer.QuantityChange(out[1], 150.0)])
+    assert out[0][P.HHV] == 250 and out[1][P.HHV] == 150 and out[0][P.SN] == sn
+    assert out[0][P.LHV] == pytest.approx(250 / (out[0].get(P.COEFFICIENT) or 1.1), abs=1e-3)
+    assert sale[T.QUANTITY] == pytest.approx(400)
+    index = transfer.TransferIndex(db)
+    assert index.remaining(lines[0]) == pytest.approx(550) and index.remaining(lines[1]) == pytest.approx(50)
+    with pytest.raises(transfer.TransferError, match="free in the source"):
+        transfer.set_line_quantities(db, settings, sale, [transfer.QuantityChange(out[1], 300.0)])
+    # all lines to zero: the PoS ends
+    done = transfer.set_line_quantities(db, settings, sale, [transfer.QuantityChange(out[0], 0),
+                                                             transfer.QuantityChange(out[1], 0)])
+    assert done.pos_numbers == ["CZ20261201"] and done.empty and sale[T.QUANTITY] == pytest.approx(0)

@@ -75,6 +75,12 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
   odkazy `Source`/`Destination` bez zbývajících řádků se odstraní. U nákupní tranše jen celý PoS:
   řádkům se zruší číslo tranše (nejde u řádků, které už byly převedeny). Prázdnou tranši lze rovnou
   smazat. Vygenerované soubory certifikátů zůstávají ve výstupní složce.
+- **Změna množství řádků** (detail prodejní tranše → „PoS list“ → označit řádky → „Change quantity“;
+  bez označení všechny řádky): nové HHV každého řádku v rozsahu 0 až aktuální množství + volný objem
+  zdrojového řádku. Snížení vrátí rozdíl do zdrojové (nákupní) tranše, navýšení ho ze zdrojového
+  řádku vezme – tak lze objem přesouvat i po řádcích. LHV a MJ se přepočtou, `Sn`, emise a CI
+  zůstávají. Řádek s 0 zůstane v PoS; PoS bez řádku s množstvím zanikne. Množství, CI, cena a
+  hodnota tranše se upraví. Certifikát je potom potřeba vygenerovat znovu.
 - **Rozvržení okna** (Settings → Layout): „Save layout“ uloží velikost okna, šířky panelů, šířky
   sloupců a filtry (hledání, filtry sloupců, Direction, Show preliminary); použijí se při dalším
   spuštění. Při zavření se nic neukládá automaticky. „Reset layout“ vrátí výchozí šířky, zruší
