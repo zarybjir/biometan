@@ -951,3 +951,20 @@ def test_batches_are_separate_pos(db, settings, parties, incoming):
     index = transfer.TransferIndex(db, 1.1)
     assert index.transferred(lines[1]) == pytest.approx(50)
     assert index.transferred(lines[0]) == pytest.approx(200)
+
+
+def test_tolerance_in_mwh_and_percent(db):
+    tol = register.Tolerance(mwh=1.0, percent=2.0)
+    assert tol.matches(500, 509.9) and not tol.matches(500, 511)          # 2 % of 500 = 10 MWh
+    assert tol.matches(20, 20.9) and not tol.matches(20, 21.5)            # 1 MWh is larger than 2 % of 20
+    assert not register.Tolerance(0, 0).matches(500, 500.1)
+    contract = register.find_contract(db, "S-001")
+    asked = []
+    row, action = register.insert_real_tranche(
+        db, contract, month=datetime(2026, 11, 1), volume=495.0, ci=-90.0, pricing=register.Pricing(),
+        decide=lambda *a: asked.append(a) or False, tolerance=register.Tolerance(0.001, 1.0))
+    assert action == "replaced" and not asked
+    row, action = register.insert_real_tranche(
+        db, contract, month=datetime(2026, 12, 1), volume=400.0, ci=-90.0, pricing=register.Pricing(),
+        decide=lambda *a: asked.append(a) or False, tolerance=register.Tolerance(0.001, 1.0))
+    assert action == "inserted" and len(asked) == 1

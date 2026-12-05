@@ -330,13 +330,29 @@ def save_preliminary_plan(db: Database, contract_number, plan: list[PlanRow], pr
     return out
 
 
+@dataclass
+class Tolerance:
+    """Volume difference accepted between a preliminary and a real tranche without asking:
+    up to ``mwh`` MWh or up to ``percent`` % of the planned volume (whichever is larger; 0 = not used)."""
+    mwh: float = 0.001
+    percent: float = 0.0
+
+    @classmethod
+    def from_settings(cls, settings) -> "Tolerance":
+        return cls(float(settings.get("volume_tolerance", 0.001) or 0.0),
+                   float(settings.get("volume_tolerance_pct", 0.0) or 0.0))
+
+    def matches(self, planned: float, volume: float) -> bool:
+        return abs(planned - volume) <= max(self.mwh, abs(planned) * self.percent / 100) + 1e-9
+
+
 # decide(preliminary_row, new_volume) -> True = replace the preliminary tranche,
 # False = keep it and insert the real tranche before it
 ReplaceDecision = Callable[[dict, float], bool]
 
 
 def insert_real_tranche(db: Database, contract: dict, *, month, volume, ci, pricing: Pricing, delivery_date=None,
-                        decide: ReplaceDecision | None = None, tolerance: float = 0.001,
+                        decide: ReplaceDecision | None = None, tolerance: Tolerance | None = None,
                         entity_name=None, counterparty_name=None) -> tuple[dict, str]:
     """Add a real tranche under a contract, consuming preliminary tranches in order.
 
@@ -351,7 +367,7 @@ def insert_real_tranche(db: Database, contract: dict, *, month, volume, ci, pric
         first = preliminary[0]
         number = to_int(first.get(T.NUMBER))
         planned = to_float(first.get(T.QUANTITY)) or 0.0
-        same_volume = abs(planned - (volume or 0.0)) <= tolerance
+        same_volume = (tolerance or Tolerance()).matches(planned, volume or 0.0)
         replace = True if same_volume or decide is None else bool(decide(first, volume))
         if replace:
             db.tranches.rows.remove(first)

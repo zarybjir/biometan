@@ -1,22 +1,83 @@
-"""Contracts tab: the Contracts sheet with the plan of preliminary tranches."""
+"""Contracts tab: the Contracts sheet with its tranches and the plan of preliminary tranches."""
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Callable
 
 from PySide6.QtCore import QDate, QRegularExpression, Qt
 from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (
-    QDoubleSpinBox, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QTableWidget,
-    QVBoxLayout,
+    QAbstractItemView, QDoubleSpinBox, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
+    QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
 from .. import schema
 from ..domain import register
 from ..schema import C, T
-from ..util import add_months, fmt_number, norm_key, to_float
+from ..util import add_months, fmt_month, fmt_number, norm_key, to_float, to_int, to_text
 from .ref_picker import choice_field
 from .theme import style_table
-from .widgets import SheetTab, button, month_edit, qdate_to_datetime
+from .widgets import SheetTab, attempt, button, month_edit, qdate_to_datetime
+
+
+class TranchesPanel(QGroupBox):
+    """All tranches of a contract (real and preliminary), in tranche order."""
+
+    COLUMNS = ["No.", "Month", "Volume [MWh]", "CI", "Price [EUR/MWh]", "Value [EUR]", "Status", "Invoice"]
+    NUMERIC = (0, 2, 3, 4, 5)
+
+    def __init__(self, parent=None):
+        super().__init__("Tranches", parent)
+        layout = QVBoxLayout(self)
+        self.table = QTableWidget(0, len(self.COLUMNS))
+        self.table.setHorizontalHeaderLabels(self.COLUMNS)
+        for col in self.NUMERIC:
+            self.table.horizontalHeaderItem(col).setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setToolTip("Double-click opens the tranche in Tranches.")
+        style_table(self.table)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        layout.addWidget(self.table, 1)
+        self.summary = QLabel("")
+        self.summary.setObjectName("muted")
+        layout.addWidget(self.summary)
+        self.tranches: list[dict] = []
+        self.on_open: Callable[[dict], None] | None = None
+        self.table.cellDoubleClicked.connect(self._open)
+
+    def load(self, tranches: list[dict]) -> None:
+        self.tranches = sorted(tranches, key=lambda t: to_int(t.get(T.NUMBER)) or 0)
+        self.table.setRowCount(0)
+        real = planned = 0.0
+        for t in self.tranches:
+            r = self.table.rowCount()
+            self.table.insertRow(r)
+            preliminary = register.is_preliminary(t)
+            volume = to_float(t.get(T.QUANTITY)) or 0.0
+            if preliminary:
+                planned += volume
+            else:
+                real += volume
+            values = [str(to_int(t.get(T.NUMBER)) or ""), fmt_month(t.get(T.DELIVERY_MONTH) or t.get(T.DELIVERY_DATE)),
+                      fmt_number(t.get(T.QUANTITY)), fmt_number(t.get(T.CI), 2), fmt_number(t.get(T.UNIT_PRICE), 2),
+                      fmt_number(t.get(T.VALUE), 2), "Preliminary" if preliminary else "Real",
+                      to_text(t.get(T.INVOICE)) or ""]
+            for c, text in enumerate(values):
+                item = QTableWidgetItem(text)
+                if c in self.NUMERIC:
+                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                if preliminary:
+                    item.setForeground(self.palette().placeholderText())
+                self.table.setItem(r, c, item)
+        self.table.resizeColumnsToContents()
+        self.summary.setText(f"Delivered {fmt_number(real)} MWh, planned {fmt_number(planned)} MWh"
+                             if self.tranches else "No tranches.")
+
+    def _open(self, row: int, _column: int) -> None:
+        if self.on_open is not None and 0 <= row < len(self.tranches):
+            self.on_open(self.tranches[row])
 
 
 class PlanPanel(QGroupBox):
@@ -39,12 +100,16 @@ class PlanPanel(QGroupBox):
         buttons = QHBoxLayout()
         self.add_btn = button("Add row")
         self.delete_btn = button("Delete row", variant="danger")
+        self.update_btn = button("Update plan", variant="primary")
+        self.update_btn.setToolTip("Save the plan into 'Tranches' now (the contract fields are not saved).")
         buttons.addWidget(self.add_btn)
         buttons.addWidget(self.delete_btn)
         buttons.addStretch(1)
+        buttons.addWidget(self.update_btn)
         layout.addLayout(buttons)
-        note = QLabel("Saved with the contract into 'Tranches' as preliminary tranches, numbered after the "
-                      "last real tranche. Real tranches replace them in order.")
+        note = QLabel("Preliminary tranches, numbered after the last real tranche. A delivered tranche replaces "
+                      "the first preliminary tranche, so the plan shows the months still to be delivered. "
+                      "Saved with the contract or with 'Update plan'.")
         note.setWordWrap(True)
         note.setObjectName("muted")
         layout.addWidget(note)
@@ -114,20 +179,61 @@ class PlanPanel(QGroupBox):
 
 class ContractsTab(SheetTab):
     sheet_name = schema.CONTRACTS
+    tranche_list: TranchesPanel | None = None     # created after the base class loads the data
 
     def custom_fields(self) -> dict:
         return {C.POSITION: lambda: choice_field([schema.BUY, schema.SELL])}
 
     def __init__(self, state, parent=None):
         super().__init__(state, parent)
+        self.tranche_list = TranchesPanel()
         self.plan = PlanPanel()
-        self.plan.setMinimumWidth(260)
-        self.editor_row.addWidget(self.plan)
+        self.plan.update_btn.clicked.connect(self.update_plan)
+        self.on_open_tranche: Callable[[dict], None] | None = None
+        self.tranche_list.on_open = lambda t: self.on_open_tranche and self.on_open_tranche(t)
+        side = QSplitter(Qt.Vertical)
+        side.setChildrenCollapsible(False)
+        side.addWidget(self.tranche_list)
+        side.addWidget(self.plan)
+        side.setMinimumWidth(300)
+        self.editor_row.addWidget(side)
 
     def on_editor_opened(self) -> None:
         number = self.current.get(C.NUMBER) if self.current else None
-        tranches = register.tranches_of(self.state.db, number, preliminary=True) if number and not self.is_new else []
-        self.plan.load(tranches, to_float(self.current.get(C.CI_BASE)) if self.current else None)
+        tranches = register.tranches_of(self.state.db, number) if number and not self.is_new else []
+        self.tranche_list.load(tranches)
+        self.plan.load([t for t in tranches if register.is_preliminary(t)],
+                       to_float(self.current.get(C.CI_BASE)) if self.current else None)
+
+    def on_data_changed(self) -> None:
+        super().on_data_changed()
+        if self.tranche_list is None or self.current is None or self.is_new or self.state.db is None:
+            return
+        # tranches may change elsewhere (export, Tranches tab): refresh the list, the plan only when not edited
+        tranches = register.tranches_of(self.state.db, self.current.get(C.NUMBER))
+        self.tranche_list.load(tranches)
+        if not self.plan.changed():
+            self.plan.load([t for t in tranches if register.is_preliminary(t)], self.plan.default_ci)
+
+    def plan_errors(self) -> list[str]:
+        return ["Every planned tranche needs a volume above 0."] if any(p.volume <= 0 for p in self.plan.rows()) else []
+
+    def update_plan(self) -> None:
+        """Save only the plan (preliminary tranches) of the open contract."""
+        if self.current is None or self.is_new:
+            QMessageBox.information(self, "Update plan", "Save the new contract first.")
+            return
+        if errors := self.plan_errors():
+            QMessageBox.warning(self, "Check the values", "\n".join(errors))
+            return
+        number = self.current.get(C.NUMBER)
+        ok, _ = attempt(self, self.state, "Update plan", lambda: register.save_preliminary_plan(
+            self.state.db, number, self.plan.rows(), register.Pricing.from_settings(self.state.settings)))
+        if ok and self.state.save(self):
+            row = register.find_contract(self.state.db, number)
+            if row is not None:                    # unsaved contract fields stay in the editor
+                self.current = row
+                self.on_editor_opened()
 
     def prepare_new(self, row: dict) -> None:
         super().prepare_new(row)
@@ -138,8 +244,8 @@ class ContractsTab(SheetTab):
         if position not in (norm_key(schema.BUY), norm_key(schema.SELL)):
             QMessageBox.warning(self, "Check the values", "Entity_Position must be 'Buy' or 'Sell'.")
             return False
-        if any(p.volume <= 0 for p in self.plan.rows()):
-            QMessageBox.warning(self, "Check the values", "Every planned tranche needs a volume above 0.")
+        if errors := self.plan_errors():
+            QMessageBox.warning(self, "Check the values", "\n".join(errors))
             return False
         old = row.get(C.NUMBER)
         if not self.is_new and old and norm_key(old) != norm_key(values.get(C.NUMBER)):

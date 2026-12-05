@@ -32,7 +32,7 @@ celé: s chybným vzorem čísla PoS se neuloží nic.
 | Export | Výběr měsíce → příchozí tranše (nákupní smlouvy). Výběr certifikátů a objemu HHV (i částečně), cílová smlouva (výchozí `Following_Contract`), převod: nové PoS řádky, nová tranše pod prodejní smlouvou, vyplněný certifikát ze šablony. |
 | Certificates | List `PoS` 1:1 se zaškrtávacími poli, filtr, řazení, editace v panelu vpravo (Save / Refresh / Delete), vytvoření tranše z označených řádků (**Create tranche**), generování certifikátu, kontrola proti counterparty listu. |
 | Tranches | List `Tranches` 1:1, editace, přidání, filtr, přepočet ceny ze smlouvy. |
-| Contracts | List `Contracts` 1:1, editace, přidání; vpravo plán dodávek (měsíc, objem, CI) → předběžné tranše. |
+| Contracts | List `Contracts` 1:1, editace, přidání; vpravo seznam všech tranší smlouvy (skutečné i předběžné, dvojklik otevře tranši) a plán dodávek (měsíc, objem, CI) → předběžné tranše, tlačítko „Update plan“. |
 | Overview | Objemy in/out, fakturace, počty PoS, tranší a smluv za rok nebo vlastní období; volitelně s předběžnými tranšemi. |
 | Prediction | Dodávky a peníze in/out po měsících z tranší, celkem nebo po smlouvách. |
 | Settings | Kategorie vlevo: Database, Certificates, Own entities, Counterparty list, Prices and volumes (zaokrouhlení CI, slideru a ceny, koeficient HHV/LHV), Application (vzhled, rozvržení, diagnostika). |
@@ -48,8 +48,12 @@ celé: s chybným vzorem čísla PoS se neuloží nic.
 - **Předběžné tranše** (`Preliminary = yes`) se číslují za poslední skutečnou tranší smlouvy.
   Úprava plánu u smlouvy mění existující předběžné tranše na místě (zůstane `Id`, číslo faktury atd.);
   prázdné CI v plánu znamená tranši bez CI (cena `Price_Base`).
-  Skutečná tranše (z exportu, později z importu) nahrazuje první předběžnou. Pokud nesedí objem,
-  aplikace se zeptá: *Ano* = nahradit, *Ne* = vložit před ni a předběžné tranše přečíslovat.
+  Skutečná tranše (z exportu, později z importu) nahrazuje první předběžnou, v plánu pak zůstanou jen
+  měsíce, které se ještě nedodaly. Plán lze kdykoli upravit a uložit tlačítkem „Update plan“ (uloží jen
+  plán, rozpracované údaje smlouvy zůstanou v editoru) nebo spolu se smlouvou. Pokud objem nesedí
+  v toleranci, aplikace se zeptá: *Ano* = nahradit, *Ne* = vložit před ni a předběžné tranše přečíslovat.
+  Tolerance (Settings → Prices and volumes) je v MWh i v % plánovaného objemu; platí větší z obou,
+  0 = nepoužívá se.
 - **Vazba certifikátů**: odchozí řádek PoS má v `Previous PoS` hodnotu `<PoS_Number>#<Line>`,
   zdrojový řádek dostane v `Following PoS` nové číslo PoS (více hodnot odděleno `;`).
   Nepřevedený objem = HHV řádku − HHV všech řádků, které na něj odkazují.

@@ -85,8 +85,8 @@ class NavTabs(QWidget):
 
 class MainWindow(QMainWindow):
     def __init__(self, state: AppState):
-        super().__init__()
         QLocale.setDefault(NUMBER_LOCALE)       # spin boxes: decimal comma, like util.fmt_number
+        super().__init__()                      # (before the window exists: widgets take the window's locale)
         self.state = state
         self.started_in: float | None = None    # set by __main__ once the window is shown
         self.excel_state = ""                   # hidden Excel started in the background
@@ -104,6 +104,7 @@ class MainWindow(QMainWindow):
         self.settings_tab = SettingsTab(state, on_theme=self.set_theme)
         self.tranches_tab.on_add_certificates = self.add_certificates
         self.tranches_tab.on_open_certificate = self.open_certificate
+        self.contracts_tab.on_open_tranche = self.open_tranche
         for title, widget in (("Import", self.import_tab), ("Export", self.export_tab),
                               ("Certificates", self.certificates_tab), ("Tranches", self.tranches_tab),
                               ("Contracts", self.contracts_tab), ("Overview", self.overview_tab),
@@ -197,6 +198,11 @@ class MainWindow(QMainWindow):
         """Tranches -> double-click in the PoS list: the line in Certificates, detail open."""
         self.tabs.setCurrentWidget(self.certificates_tab)
         self.certificates_tab.show_record(line)
+
+    def open_tranche(self, tranche: dict) -> None:
+        """Contracts -> double-click in the tranche list: the tranche in Tranches, detail open."""
+        self.tabs.setCurrentWidget(self.tranches_tab)
+        self.tranches_tab.show_record(tranche)
 
     def set_theme(self, name: str) -> None:
         apply_theme(QApplication.instance(), name)

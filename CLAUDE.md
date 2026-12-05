@@ -137,6 +137,11 @@ Zadání a popis karet: `README.md`.
   `pricing` (`register.Pricing`, výchozí: vážené CI na 1 desetinné místo, slider na 1, cena na 2);
   `unit_price` dostává `Pricing` vždy explicitně (`Pricing.from_settings`).
 - Karta Settings: kategorie vlevo (`nav`), stránky vpravo (`_add_page`, `show_page`).
+- Nahrazení předběžné tranše: vždy první předběžná (`register.insert_real_tranche`), shoda objemu podle
+  `register.Tolerance` (Settings `volume_tolerance` MWh a `volume_tolerance_pct` %, platí větší).
+- Detail smlouvy: `TranchesPanel` (všechny tranše, dvojklik → `MainWindow.open_tranche`) a `PlanPanel`
+  („Update plan“ = `ContractsTab.update_plan`, uloží jen plán). `QLocale.setDefault` se volá před
+  vytvořením hlavního okna (widgety dědí locale okna).
 - Hodnoty, které na PoS chybí, se doplňují z `Settings.defaults`, ne natvrdo v kódu.
 - Settings: vzory čísel PoS se kontrolují před jakýmkoli přiřazením; polí entit je tolik, kolik entit,
   plus jedno prázdné.

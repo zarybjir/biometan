@@ -449,7 +449,7 @@ def _issue(db: Database, settings: Settings, sides: _Sides, source_tranche: dict
         tranche, action = register.insert_real_tranche(
             db, target, pricing=register.Pricing.from_settings(settings), month=month, volume=round(total, 3),
             ci=ci, delivery_date=issue_date,
-            decide=decide, tolerance=settings.get("volume_tolerance", 0.001),
+            decide=decide, tolerance=register.Tolerance.from_settings(settings),
             entity_name=first.get(P.SUPPLIER) or None, counterparty_name=first.get(P.RECIPIENT) or None)
     register.link_tranches(source_tranche, tranche)
 
@@ -553,7 +553,7 @@ def create_tranches_from_pos(db: Database, settings: Settings, lines: list[dict]
         tranche, action = register.insert_real_tranche(
             db, contract, pricing=register.Pricing.from_settings(settings), month=group.month, volume=volume, ci=ci,
             delivery_date=max(issued) if issued else None, decide=decide,
-            tolerance=settings.get("volume_tolerance", 0.001),
+            tolerance=register.Tolerance.from_settings(settings),
             entity_name=entity_name, counterparty_name=counterparty_name)
         for line in group.lines:
             line[P.TRANCHE] = tranche.get(T.NUMBER)

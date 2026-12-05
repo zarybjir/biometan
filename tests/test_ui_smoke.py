@@ -463,3 +463,26 @@ def test_export_batches_are_separate_pos(window):
     assert [tab.lines.item(r, 2).text() for r in range(2)] == ["1", "2"]      # Batch column
     tab.lines.item(0, 0).setCheckState(Qt.Checked)
     assert tab.lines.item(1, 0).checkState() == Qt.Unchecked     # another batch = another PoS
+
+
+def test_contract_tranche_list_and_update_plan(window):
+    win, db, _ = window
+    tab = win.contracts_tab
+    row = next(r for r in tab.sheet.rows if r["Contract_Number"] == "S-001")
+    tab.open_editor(row, False)
+    statuses = [tab.tranche_list.table.item(r, 6).text() for r in range(tab.tranche_list.table.rowCount())]
+    assert statuses and set(statuses) == {"Preliminary"}
+    assert tab.plan.table.rowCount() == len(statuses)
+    tab.editor.set_value("Counterparty", "Not saved")
+    tab.plan.add_row(datetime(2027, 1, 1), 300, -95)
+    tab.update_plan()
+    saved = Database(db).load()
+    planned = [t for t in saved.tranches.rows if t["Contract number"] == "S-001" and t["Preliminary"] == "yes"]
+    assert len(planned) == len(statuses) + 1
+    assert tab.tranche_list.table.rowCount() == len(statuses) + 1
+    assert tab.editor.values()[0]["Counterparty"] == "Not saved"          # contract fields untouched
+    assert next(r for r in saved.contracts.rows if r["Contract_Number"] == "S-001")["Counterparty"] != "Not saved"
+    opened = []
+    win.tranches_tab.show_record = opened.append
+    tab.tranche_list.table.cellDoubleClicked.emit(0, 0)
+    assert opened and opened[0]["Contract number"] == "S-001"

@@ -186,7 +186,11 @@ class SettingsTab(QWidget):
         self.tolerance = QDoubleSpinBox()
         self.tolerance.setDecimals(3)
         self.tolerance.setRange(0, 1000)
-        for spin in (self.coefficient, self.tolerance):
+        self.tolerance_pct = QDoubleSpinBox()
+        self.tolerance_pct.setDecimals(2)
+        self.tolerance_pct.setRange(0, 100)
+        self.tolerance_pct.setSuffix(" %")
+        for spin in (self.coefficient, self.tolerance, self.tolerance_pct):
             spin.setMaximumWidth(160)
         self.product = QLineEdit()
         self.custody = QLineEdit()
@@ -202,6 +206,12 @@ class SettingsTab(QWidget):
         o.addRow("PDF export:", self.pdf)
         v.addRow("HHV/LHV coefficient:", self.coefficient)
         v.addRow("Preliminary tranche volume tolerance [MWh]:", self.tolerance)
+        v.addRow("Preliminary tranche volume tolerance [%]:", self.tolerance_pct)
+        tolerance_note = QLabel("A real tranche replaces the first preliminary tranche without asking when the "
+                                "volumes differ by up to the larger of the two tolerances (0 = not used).")
+        tolerance_note.setWordWrap(True)
+        tolerance_note.setObjectName("muted")
+        v.addRow("", tolerance_note)
         m.addRow("Type of product:", self.product)
         m.addRow("Chain of custody:", self.custody)
         m.addRow("", self.eu_red)
@@ -357,6 +367,7 @@ class SettingsTab(QWidget):
         self.pdf.setCurrentText(s.get("pdf_export", "none"))
         self.coefficient.setValue(float(s.default("hhv_lhv_coefficient")))
         self.tolerance.setValue(float(s.get("volume_tolerance", 0.001)))
+        self.tolerance_pct.setValue(float(s.get("volume_tolerance_pct", 0.0)))
         pricing = register.Pricing.from_settings(s)
         for key, spin in self.pricing.items():
             spin.setValue(getattr(pricing, key))
@@ -459,6 +470,7 @@ class SettingsTab(QWidget):
         s["pdf_export"] = self.pdf.currentText()
         s["save_method"] = self.save_method.currentText()
         s["volume_tolerance"] = self.tolerance.value()
+        s["volume_tolerance_pct"] = self.tolerance_pct.value()
         s["pricing"] = {key: spin.value() for key, spin in self.pricing.items()}
         d = s["defaults"]
         d["hhv_lhv_coefficient"] = self.coefficient.value()
