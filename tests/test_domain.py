@@ -926,3 +926,28 @@ def test_transfer_moves_all_lines_of_a_pos(db, settings, parties, incoming):
         transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
                           selections=[transfer.Selection(lines[0], 0.0)],
                           target_contract_number="S-001", issue_date=datetime(2026, 12, 3))
+
+
+def test_batches_are_separate_pos(db, settings, parties, incoming):
+    """One supplier document (one PoS number) with two PoS told apart by Batch."""
+    lines = incoming.lines
+    lines[1][P.BATCH], lines[1][P.LINE] = 2, 1
+    assert transfer.pos_key(lines[0]) != transfer.pos_key(lines[1])
+    assert transfer.line_ref(lines[1]) == "LV-TEST-001#B2#1"
+    assert incoming.certificate_count == 2
+    # one batch only: the other batch is not added
+    first = transfer.transfer(
+        db, settings, parties, source_tranche=incoming.tranche, selections=[transfer.Selection(lines[0], 100.0)],
+        target_contract_number="S-001", issue_date=datetime(2026, 12, 3), decide=lambda *_: True)
+    assert len(first.new_rows) == 1 and first.new_rows[0][P.BATCH] == 1
+    # both batches: one outgoing PoS per batch, batch 1 each
+    second = transfer.transfer(
+        db, settings, parties, source_tranche=incoming.tranche,
+        selections=[transfer.Selection(lines[0], 100.0), transfer.Selection(lines[1], 50.0)],
+        target_contract_number="S-001", issue_date=datetime(2026, 12, 4), decide=lambda *_: True,
+        target_tranche=first.tranche)
+    assert len(second.pos_numbers) == 2 and all(r[P.BATCH] == 1 and r[P.LINE] == 1 for r in second.new_rows)
+    assert [r[P.PREVIOUS] for r in second.new_rows] == ["LV-TEST-001#1", "LV-TEST-001#B2#1"]
+    index = transfer.TransferIndex(db, 1.1)
+    assert index.transferred(lines[1]) == pytest.approx(50)
+    assert index.transferred(lines[0]) == pytest.approx(200)

@@ -9,7 +9,7 @@ import pandas as pd
 from ..schema import C, P, T
 from ..store import Database
 from ..util import month_start, norm_key, to_float
-from . import register
+from . import register, transfer
 
 
 def _contracts(db: Database) -> dict:
@@ -66,7 +66,7 @@ def overview(db: Database, start: datetime, end: datetime, include_preliminary: 
         month = month_start(row.get(P.DELIVERY_MONTH))
         pos_records.append({
             "month": pd.Timestamp(month) if month else pd.NaT,
-            "number": norm_key(row.get(P.NUMBER)),
+            "number": transfer.pos_key(row),
             "direction": register.direction(contracts.get(norm_key(row.get(P.CONTRACT)))) or "unknown",
         })
     pos = _in_range(pd.DataFrame.from_records(pos_records, columns=["month", "number", "direction"]), start, end)

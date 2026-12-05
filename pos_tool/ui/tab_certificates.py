@@ -75,12 +75,12 @@ class CertificatesTab(SheetTab):
     def show_record(self, row: dict) -> None:
         super().show_record(row)
         # the other lines of the same PoS are marked too
-        number = norm_key(row.get(P.NUMBER))
-        if number:
+        number = transfer.pos_key(row)
+        if norm_key(row.get(P.NUMBER)):
             selection = self.table.selectionModel()
             for r in range(self.proxy.rowCount()):
                 source = self.model.row_at(self.proxy.mapToSource(self.proxy.index(r, 0)).row())
-                if source is not row and norm_key(source.get(P.NUMBER)) == number:
+                if source is not row and transfer.pos_key(source) == number:
                     selection.select(self.proxy.index(r, 0),
                                      QItemSelectionModel.Select | QItemSelectionModel.Rows)
 
@@ -116,9 +116,9 @@ class CertificatesTab(SheetTab):
         return True
 
     def pos_lines(self, row: dict) -> list[dict]:
-        """All lines of the PoS of ``row``."""
-        key = norm_key(row.get(P.NUMBER))
-        return [r for r in self.sheet.rows if norm_key(r.get(P.NUMBER)) == key]
+        """All lines of the PoS (number + batch) of ``row``."""
+        key = transfer.pos_key(row)
+        return [r for r in self.sheet.rows if transfer.pos_key(r) == key]
 
     def open_document(self) -> None:
         rows = self.selected_rows() or self.marked_rows()
@@ -168,7 +168,7 @@ class CertificatesTab(SheetTab):
         if not self.state.settings.get("output_dir"):
             QMessageBox.warning(self, "Generate certificate", "Set the output folder in Settings first.")
             return
-        first_rows = list({norm_key(r.get(P.NUMBER)): r for r in reversed(rows)}.values())[::-1]
+        first_rows = list({transfer.pos_key(r): r for r in reversed(rows)}.values())[::-1]
         # ask for missing data first; answers are stored in the PoS lines
         ask, changed = asker(self), 0
         for row in first_rows:

@@ -17,6 +17,7 @@ from typing import Callable
 
 from . import __version__, certificate, schema
 from .config import Settings
+from .domain import transfer
 from .store import Database
 from .util import fmt_number, norm_key, to_text
 
@@ -127,10 +128,10 @@ def run(settings: Settings, progress: Callable[[str], None] | None = None) -> st
         number = None
         for row in reversed(original.pos.rows):
             if to_text(row.get(schema.P.NUMBER)):
-                number = norm_key(row.get(schema.P.NUMBER))
+                number = transfer.pos_key(row)
                 break
         if number:
-            pos_lines = [r for r in original.pos.rows if norm_key(r.get(schema.P.NUMBER)) == number]
+            pos_lines = [r for r in original.pos.rows if transfer.pos_key(r) == number]
             out = folder / "certificates"
             out.mkdir()
             test_settings = Settings(dict(settings.data), path=folder / "settings.json")

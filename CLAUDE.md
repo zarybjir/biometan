@@ -69,7 +69,11 @@ Zadání a popis karet: `README.md`.
 - Vzor čísla PoS kontroluje jedna funkce `transfer.pattern_error` (Settings i export); čísla PoS se
   při exportu spočítají před první změnou dat. Odpovědi „Remember“ vrací `TransferResult.remember`,
   do Settings je zapíše `transfer.apply_remembered` až po úspěšném uložení.
-- Vazba odchozího řádku na příchozí: `Previous PoS = <PoS_Number>#<Line>`; příchozí řádek dostane
+- Identita PoS = `PoS_Number` + `Batch` (`transfer.pos_key`, prázdný batch = 1; zobrazení
+  `pos_label`, seskupení `by_pos`). `by_pos_number` (jen číslo) je jen pro starší odkazy bez řádku.
+  Odchozí PoS mají `Batch` = 1, z každého příchozího batche vznikne samostatný odchozí PoS.
+- Vazba odchozího řádku na příchozí: `Previous PoS = <PoS_Number>#<Line>`, pro batch ≥ 2
+  `<PoS_Number>#B<Batch>#<Line>` (`transfer.line_ref`); příchozí řádek dostane
   číslo nového PoS do `Following PoS` (`;` oddělovač). Starší řádky s vyplněným `Following PoS` bez
   `#` odkazů se berou jako plně převedené.
 - Entita (vzor čísla PoS) se hledá tolerantně (`transfer.resolve_entity_code`): kód nebo název,

@@ -27,8 +27,26 @@ EPS = 1e-6
 ROUNDING = 0.0005   # MWh; volumes are entered and shown with 3 decimals
 
 
+def batch_of(row: dict) -> int:
+    """Batch of a PoS line; an empty batch is batch 1."""
+    return to_int(row.get(P.BATCH)) or 1
+
+
+def pos_key(row: dict) -> str:
+    """Identity of a PoS: PoS number + batch (one supplier document can hold several PoS as batches)."""
+    return f"{norm_key(row.get(P.NUMBER))}#b{batch_of(row)}"
+
+
+def pos_label(row: dict) -> str:
+    """PoS number for display, with the batch when it is not 1."""
+    number = to_text(row.get(P.NUMBER)) or ""
+    return number if batch_of(row) == 1 else f"{number} (batch {batch_of(row)})"
+
+
 def line_ref(row: dict) -> str:
-    return f"{to_text(row.get(P.NUMBER))}#{to_int(row.get(P.LINE)) or 1}"
+    """Reference of a line in Previous PoS: <PoS>#<line>, for batch 2 and higher <PoS>#B<batch>#<line>."""
+    number, line = to_text(row.get(P.NUMBER)), to_int(row.get(P.LINE)) or 1
+    return f"{number}#{line}" if batch_of(row) == 1 else f"{number}#B{batch_of(row)}#{line}"
 
 
 def line_hhv(row: dict, default_coefficient: float) -> float:
@@ -43,8 +61,16 @@ def line_hhv(row: dict, default_coefficient: float) -> float:
     return lhv * coefficient
 
 
+def by_pos(lines: list[dict]) -> dict[str, list[dict]]:
+    """Lines grouped by PoS (``pos_key``: number + batch), in order of appearance."""
+    groups: dict[str, list[dict]] = {}
+    for line in lines:
+        groups.setdefault(pos_key(line), []).append(line)
+    return groups
+
+
 def by_pos_number(lines: list[dict]) -> dict[str, list[dict]]:
-    """Lines grouped by PoS number (normalised key), in order of appearance."""
+    """Lines grouped by PoS number only (normalised key); for older references without a line."""
     groups: dict[str, list[dict]] = {}
     for line in lines:
         groups.setdefault(norm_key(line.get(P.NUMBER)), []).append(line)
@@ -103,7 +129,7 @@ class IncomingTranche:
 
     @property
     def certificate_count(self) -> int:
-        return len({norm_key(r.get(P.NUMBER)) for r in self.lines})
+        return len({pos_key(r) for r in self.lines})
 
 
 def incoming_tranches(db: Database, month: datetime, settings: Settings,
@@ -304,18 +330,19 @@ def _check_request(db: Database, settings: Settings, selections: list[Selection]
 
 
 def whole_pos(index: TransferIndex, selections: list[Selection]) -> list[Selection]:
-    """A PoS is always transferred with all its lines: lines that were not selected are added with
-    volume 0. Lines of each PoS are ordered by line number."""
+    """A PoS (number + batch) is always transferred with all its lines: lines that were not selected
+    are added with volume 0. Lines of each PoS are ordered by line number."""
     def same_pos(a: dict, b: dict) -> bool:
-        return all(norm_key(a.get(col)) == norm_key(b.get(col)) for col in (P.CONTRACT, P.TRANCHE))
+        return pos_key(a) == pos_key(b) and \
+            all(norm_key(a.get(col)) == norm_key(b.get(col)) for col in (P.CONTRACT, P.TRANCHE))
 
     groups: dict[str, list[Selection]] = {}
     for sel in selections:
-        groups.setdefault(norm_key(sel.line.get(P.NUMBER)), []).append(sel)
+        groups.setdefault(pos_key(sel.line), []).append(sel)
     out: list[Selection] = []
-    for key, group in groups.items():
+    for group in groups.values():
         chosen = [sel.line for sel in group]
-        for line in index.by_number.get(key, []):
+        for line in index.by_number.get(norm_key(group[0].line.get(P.NUMBER)), []):
             if same_pos(line, group[0].line) and all(line is not c for c in chosen):
                 group.append(Selection(line, 0.0))
         group.sort(key=lambda sel: to_float(sel.line.get(P.LINE)) or 0.0)
@@ -406,10 +433,10 @@ def _issue(db: Database, settings: Settings, sides: _Sides, source_tranche: dict
                         f"{target.get(C.CI_MIN)} .. {target.get(C.CI_MAX)}.")
     month = register.tranche_month(source_tranche) or month_start(issue_date)
 
-    # one outgoing PoS per incoming PoS; numbers are taken before any data changes
+    # one outgoing PoS per incoming PoS (number + batch); numbers are taken before any data changes
     groups: dict[str, list[tuple[Selection, dict]]] = {}
     for sel, preview in zip(selections, previews):
-        groups.setdefault(norm_key(sel.line.get(P.NUMBER)), []).append((sel, preview))
+        groups.setdefault(pos_key(sel.line), []).append((sel, preview))
     numbers: list[str] = []
     for _ in groups:
         numbers.append(next_pos_number(db, sides.pattern, issue_date, set(numbers)))
@@ -436,6 +463,7 @@ def _issue(db: Database, settings: Settings, sides: _Sides, source_tranche: dict
             row = dict(preview)
             row.update({
                 P.NUMBER: number,
+                P.BATCH: 1,                                  # outgoing PoS are sent one by one
                 P.LINE: line_no,
                 P.CONTRACT: target.get(C.NUMBER),
                 P.TRANCHE: tranche.get(T.NUMBER),
@@ -579,7 +607,7 @@ def pos_ci(lines: list[dict]) -> float | None:
 def tranche_ci(lines: list[dict], coefficient: float) -> float | None:
     """CI of a tranche: CI of each PoS (by Sn) weighted by the PoS volume in the tranche."""
     return register.weighted_ci([(pos_ci(group), sum(line_hhv(r, coefficient) for r in group))
-                                 for group in by_pos_number(lines).values()])
+                                 for group in by_pos(lines).values()])
 
 
 def _reprice(db: Database, contract: dict | None, tranche: dict, coefficient: float,
@@ -616,9 +644,9 @@ def remove_from_tranche(db: Database, settings: Settings, tranche: dict, lines: 
     volume = sum(line_hhv(r, coefficient) for r in chosen)
     outgoing = register.direction(contract) == "out"
     chosen_ids = {id(r) for r in chosen}
-    chosen_numbers = {norm_key(c.get(P.NUMBER)) for c in chosen}
+    chosen_numbers = {pos_key(c) for c in chosen}
     others = {k: [r for r in g if id(r) not in chosen_ids] for k, g in
-              by_pos_number(register.pos_lines_of_tranche(db, tranche.get(T.CONTRACT), number)).items()
+              by_pos(register.pos_lines_of_tranche(db, tranche.get(T.CONTRACT), number)).items()
               if k in chosen_numbers}
     partial = {k for k, rest in others.items() if rest}
     index = TransferIndex(db, coefficient)
@@ -628,13 +656,13 @@ def remove_from_tranche(db: Database, settings: Settings, tranche: dict, lines: 
     if outgoing:
         # lines left from an earlier removal have zero quantity: when only those would stay,
         # the PoS ends as a whole
-        for pos_key in list(partial):
-            if all(line_hhv(r, coefficient) <= EPS for r in others[pos_key]):
-                partial.discard(pos_key)
-                chosen += others[pos_key]
-        delete = [r for r in chosen if norm_key(r.get(P.NUMBER)) not in partial]
+        for group_key in list(partial):
+            if all(line_hhv(r, coefficient) <= EPS for r in others[group_key]):
+                partial.discard(group_key)
+                chosen += others[group_key]
+        delete = [r for r in chosen if pos_key(r) not in partial]
         for line in chosen:
-            if norm_key(line.get(P.NUMBER)) in partial:
+            if pos_key(line) in partial:
                 for column in QUANTITY_COLUMNS:
                     if column in line or column in db.pos.headers:
                         line[column] = 0
@@ -659,7 +687,7 @@ def remove_from_tranche(db: Database, settings: Settings, tranche: dict, lines: 
         removed = len(delete)
     else:
         if partial:
-            names = sorted({to_text(r.get(P.NUMBER)) or "" for r in chosen if norm_key(r.get(P.NUMBER)) in partial})
+            names = sorted({pos_label(r) for r in chosen if pos_key(r) in partial})
             raise TransferError("A PoS cannot be split. Select all lines of PoS " + ", ".join(names) + ".")
         moved = [line_ref(r) for r in chosen if index.transferred(r) > EPS]
         if moved:
@@ -747,7 +775,7 @@ def set_line_quantities(db: Database, settings: Settings, tranche: dict,
     tranche[T.QUANTITY] = round(max((to_float(tranche.get(T.QUANTITY)) or 0.0) + delta, 0.0), 3)
     # a PoS whose lines are all zero now ends as a whole
     lines = register.pos_lines_of_tranche(db, tranche.get(T.CONTRACT), number)
-    empty = [r for g in by_pos_number(lines).values()
+    empty = [r for g in by_pos(lines).values()
              if all(line_hhv(r, coefficient_default) <= EPS for r in g) for r in g]
     gone = remove_from_tranche(db, settings, tranche, empty).pos_numbers if empty else []
     remaining = _reprice(db, contract, tranche, coefficient_default, register.Pricing.from_settings(settings))

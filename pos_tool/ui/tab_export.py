@@ -201,12 +201,12 @@ class ExportTab(QWidget):
             if keep == self._tranche_key(t) and not keep_pos:
                 select = item
             # one child per PoS of the tranche
-            for key, lines in sorted(transfer.by_pos_number(t.lines).items()):
+            for key, lines in sorted(transfer.by_pos(t.lines).items()):
                 total = sum(transfer.line_hhv(r, index.default_coefficient) for r in lines)
                 remaining = sum(index.remaining(r) for r in lines)
                 feedstocks = sorted({to_text(r.get(P.FEEDSTOCK)) or "" for r in lines} - {""})
                 child = QTreeWidgetItem([
-                    to_text(lines[0].get(P.NUMBER)) or "", ", ".join(feedstocks), "", "",
+                    transfer.pos_label(lines[0]), ", ".join(feedstocks), "", "",
                     fmt_number(total), fmt_number(remaining)])
                 child.setToolTip(0, f"{len(lines)} line(s)")
                 for col in (3, 4, 5):
@@ -307,14 +307,14 @@ class ExportTab(QWidget):
             self.update_sum()
             return
         index = self.index
-        lines = sorted(t.lines, key=lambda r: (norm_key(r.get(P.NUMBER)), to_int(r.get(P.LINE)) or 0))
+        lines = sorted(t.lines, key=lambda r: (norm_key(r.get(P.NUMBER)), transfer.batch_of(r), to_int(r.get(P.LINE)) or 0))
         self.lines.blockSignals(True)
         pos_filter = self.pos_filter
-        # a PoS moves as a whole: all its lines are shown while any of them has volume left
-        open_pos = {key for key, group in transfer.by_pos_number(lines).items()
+        # a PoS (number + batch) moves as a whole: all its lines are shown while any of them has volume left
+        open_pos = {key for key, group in transfer.by_pos(lines).items()
                     if sum(index.remaining(r) for r in group) > transfer.EPS}
         for line in lines:
-            key = norm_key(line.get(P.NUMBER))
+            key = transfer.pos_key(line)
             if key not in open_pos or (pos_filter and key != pos_filter):
                 continue
             available = index.remaining(line)
@@ -325,7 +325,7 @@ class ExportTab(QWidget):
             check.setFlags(Qt.ItemIsEnabled | Qt.ItemIsUserCheckable | Qt.ItemIsSelectable)
             check.setCheckState(Qt.Unchecked)
             self.lines.setItem(r, 0, check)
-            self.lines.setItem(r, 1, QTableWidgetItem(to_text(line.get(P.NUMBER)) or ""))
+            self.lines.setItem(r, 1, QTableWidgetItem(transfer.pos_label(line)))
             self.lines.setItem(r, 2, num_item(to_int(line.get(P.LINE)), 0))
             self.lines.setItem(r, 3, QTableWidgetItem(to_text(line.get(P.FEEDSTOCK)) or ""))
             self.lines.setItem(r, 4, QTableWidgetItem(to_text(line.get(P.DISPATCH_DATE)) or ""))
@@ -387,8 +387,8 @@ class ExportTab(QWidget):
     def set_checked(self, rows, checked: bool) -> None:
         """Check / uncheck rows together with all lines of their PoS (a PoS moves as a whole);
         the sum is computed once at the end."""
-        keys = {norm_key(self.line_rows[r].get(P.NUMBER)) for r in rows}
-        rows = [r for r, line in enumerate(self.line_rows) if norm_key(line.get(P.NUMBER)) in keys]
+        keys = {transfer.pos_key(self.line_rows[r]) for r in rows}
+        rows = [r for r, line in enumerate(self.line_rows) if transfer.pos_key(line) in keys]
         self._bulk = True
         try:
             for row in rows:

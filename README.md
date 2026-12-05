@@ -69,6 +69,10 @@ celé: s chybným vzorem čísla PoS se neuloží nic.
   (`Start_Date` … `End_Date`; konec v 06:00 nebo o půlnoci 1. dne v měsíci patří k předchozímu
   měsíci; chybějící datum platnost neomezuje). Při „Add certificates“ z tranše se její smlouva
   nabídne i mimo platnost s poznámkou „not valid in this month“.
+- **PoS = číslo + batch**: jeden PoS je dán dvojicí `PoS_Number` + `Batch` (prázdný batch = 1).
+  Když dodavatel pošle jeden dokument s jedním číslem a v něm více PoS, odliší se číslem batch.
+  V Exportu je každý batch samostatný PoS („LV-001 (batch 2)“), převádí se zvlášť a vznikne z něj
+  samostatný odchozí PoS. Odchozí PoS mají vždy batch 1 (posílají se po jednom).
 - **Víceřádkový PoS v Exportu**: PoS se převádí vždy celý. Zaškrtnutí jednoho řádku zaškrtne
   i ostatní řádky téhož PoS (stejně odškrtnutí). Převáděný objem lze nastavit u každého řádku zvlášť,
   i 0 – řádek pak v odchozím PoS zůstane s nulovým množstvím. Dokud má aspoň jeden řádek nepřevedený

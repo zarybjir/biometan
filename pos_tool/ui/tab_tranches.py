@@ -155,7 +155,7 @@ class TranchesTab(SheetTab):
             self.quantity_btn.setEnabled(False)
             return
         lines = sorted(register.pos_lines_of_tranche(self.state.db, row.get(T.CONTRACT), row.get(T.NUMBER)),
-                       key=lambda r: (norm_key(r.get(P.NUMBER)), to_int(r.get(P.LINE)) or 0))
+                       key=lambda r: (norm_key(r.get(P.NUMBER)), transfer.batch_of(r), to_int(r.get(P.LINE)) or 0))
         self.cert_lines = lines
         for line in lines:
             r = self.certs.rowCount()
@@ -172,7 +172,7 @@ class TranchesTab(SheetTab):
                 self.certs.setItem(r, c, item)
         self.certs.resizeColumnsToContents()
         total = sum(transfer.line_hhv(line, self.state.settings.default("hhv_lhv_coefficient")) for line in lines)
-        numbers = len({norm_key(line.get(P.NUMBER)) for line in lines})
+        numbers = len({transfer.pos_key(line) for line in lines})
         self.certs_label.setText(f"{numbers} PoS, {len(lines)} lines, {fmt_number(total)} MWh")
         contract = register.find_contract(self.state.db, row.get(T.CONTRACT))
         outgoing = register.direction(contract) == "out"
@@ -226,7 +226,7 @@ class TranchesTab(SheetTab):
         contract = register.find_contract(self.state.db, self.current.get(T.CONTRACT))
         outgoing = register.direction(contract) == "out"
         volume = sum(transfer.line_hhv(r, self.state.settings.default("hhv_lhv_coefficient")) for r in lines)
-        numbers = ", ".join(dict.fromkeys(to_text(r.get(P.NUMBER)) or "" for r in lines))
+        numbers = ", ".join(dict.fromkeys(transfer.pos_label(r) for r in lines))
         what = ("A PoS is not split: a PoS with all lines selected is deleted, lines of a PoS with other "
                 "lines with quantity left stay with zero quantity (Sn and CI unchanged). The volume returns to the "
                 "source tranches." if outgoing else
@@ -352,7 +352,7 @@ class QuantityDialog(QDialog):
         for r, line in enumerate(lines):
             current = transfer.line_hhv(line, state.settings.default("hhv_lhv_coefficient"))
             free = transfer.available_for(state.db, state.settings, line)
-            values = [to_text(line.get(P.NUMBER)) or "", to_text(line.get(P.LINE)) or "",
+            values = [transfer.pos_label(line), to_text(line.get(P.LINE)) or "",
                       to_text(line.get(P.FEEDSTOCK)) or "", fmt_number(current, 3), fmt_number(free, 3)]
             for c, text in enumerate(values):
                 item = QTableWidgetItem(text)

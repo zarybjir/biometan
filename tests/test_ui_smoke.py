@@ -114,7 +114,7 @@ def test_export_tranche_expands_to_pos(window):
     assert top.childCount() == 1 and top.child(0).text(0) == "LV-TEST-001"
     top.setExpanded(True)
     tab.tree.setCurrentItem(top.child(0))
-    assert tab.current is not None and tab.pos_filter == "lv-test-001"
+    assert tab.current is not None and tab.pos_filter == "lv-test-001#b1"
     assert tab.lines.rowCount() == 2
 
 
@@ -445,3 +445,19 @@ def test_export_checks_whole_pos(window):
     assert not tab.lines.cellWidget(0, 9).isEnabled()
     tab.lines.item(0, 0).setCheckState(Qt.Unchecked)
     assert tab.lines.item(1, 0).checkState() == Qt.Unchecked
+
+
+def test_export_batches_are_separate_pos(window):
+    from PySide6.QtCore import Qt
+    win, _, _ = window
+    db = win.state.db
+    second = [r for r in db.pos.rows if r["PoS_Number"] == "LV-TEST-001"][1]
+    second["Batch"] = 2
+    tab = win.export_tab
+    tab.month.setDate(QDate(2026, 11, 1))
+    tab.load()
+    top = tab.tree.topLevelItem(0)
+    assert [top.child(i).text(0) for i in range(top.childCount())] == ["LV-TEST-001", "LV-TEST-001 (batch 2)"]
+    tab.tree.setCurrentItem(top)
+    tab.lines.item(0, 0).setCheckState(Qt.Checked)
+    assert tab.lines.item(1, 0).checkState() == Qt.Unchecked     # another batch = another PoS
