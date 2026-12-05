@@ -115,6 +115,14 @@ class Settings:
     def default(self, key):
         return self.data["defaults"].get(key, DEFAULTS["defaults"].get(key))
 
+    def template(self) -> Path:
+        """Certificate template: the configured file, or the one shipped with the application
+        (a stored path stops working when the application folder is moved or renamed)."""
+        configured = Path(str(self.data.get("template_path") or "").strip().strip('"'))
+        if str(configured) not in ("", ".") and configured.is_file():
+            return configured
+        return DEFAULT_TEMPLATE
+
     def backup_dir(self) -> str | None:
         if self.data.get("backup_dir"):
             return self.data["backup_dir"]

@@ -355,7 +355,7 @@ def safe_filename(text: str) -> str:
 
 
 def generate(lines: list[dict], settings: Settings, output_dir: str | Path | None = None) -> tuple[Path, list[str]]:
-    template = Path(settings["template_path"])
+    template = settings.template()
     if not template.exists():
         raise FileNotFoundError(f"Template not found: {template}")
     folder = Path(output_dir or settings["output_dir"] or ".")

@@ -544,3 +544,13 @@ def test_transfer_links_tranches_and_adds_to_existing(db_path, settings, parties
     assert register.find_tranche(again, "B-001", 1)[T.DESTINATION] == f"S-001#{sale[T.NUMBER]}"
     assert register.rename_contract_refs(again, "S-001", "S-001A") == 1
     assert register.find_tranche(again, "B-001", 1)[T.DESTINATION] == f"S-001A#{sale[T.NUMBER]}"
+
+
+def test_template_falls_back_to_bundled(tmp_path):
+    from pos_tool.config import DEFAULT_TEMPLATE
+    s = Settings({"template_path": str(tmp_path / "old folder" / "PoS_Template_4.0.xlsx")}, path=tmp_path / "s.json")
+    assert s.template() == DEFAULT_TEMPLATE and DEFAULT_TEMPLATE.is_file()
+    own = tmp_path / "mine.xlsx"
+    own.write_bytes(DEFAULT_TEMPLATE.read_bytes())
+    s["template_path"] = str(own)
+    assert s.template() == own
