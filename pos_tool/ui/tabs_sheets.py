@@ -16,7 +16,7 @@ from .. import archive, certificate, schema
 from ..domain import missing, register, transfer
 from ..domain.counterparties import check_pos_row
 from ..schema import C, P, T
-from ..store import tranche_value
+from ..sheet import tranche_value
 from ..util import add_months, fmt_month, fmt_number, norm_key, to_float, to_int, to_text
 from .dialogs import asker, replace_decision
 from .theme import style_table

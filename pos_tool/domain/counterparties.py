@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ..schema import P
-from ..store import read_sheets
+from ..workbook import read_sheets
 from ..util import fmt_date, is_blank, norm_key, to_datetime, to_text
 
 

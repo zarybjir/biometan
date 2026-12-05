@@ -11,7 +11,7 @@ from openpyxl.utils import column_index_from_string
 import pytest
 
 from pos_tool import archive, certificate, diagnostics, sqlwriter, xmlwriter
-import pos_tool.store as store
+import pos_tool.workbook as workbook
 from pos_tool.config import DEFAULT_TEMPLATE, Settings
 from pos_tool.domain import analytics, missing, register, transfer
 from pos_tool.domain.counterparties import CounterpartyList, Party, check_pos_row
@@ -290,12 +290,12 @@ def test_save_only_changed_and_clear_gaps(db_path):
 
 def test_readers_agree(db_path):
     fast = Database(db_path).load()
-    original = store._read_calamine
-    store._read_calamine = lambda path, names: None
+    original = workbook._read_calamine
+    workbook._read_calamine = lambda path, names: None
     try:
         slow = Database(db_path).load()
     finally:
-        store._read_calamine = original
+        workbook._read_calamine = original
     for name in fast.sheets:
         assert fast.sheets[name].rows == slow.sheets[name].rows, name
 

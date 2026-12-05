@@ -1,10 +1,6 @@
-"""Reading and writing the Biomethane Register workbook (.xlsx/.xlsm/.xlsb).
+"""The Biomethane Register workbook (.xlsx/.xlsm/.xlsb): loading and saving.
 
-Every sheet is loaded into memory as a list of dict rows keyed by the header text. The sheet
-also keeps the raw cell values of the file (``Sheet.disk``). Saving writes only the cells whose
-content differs from the file (``Sheet.changes``): a cell the user did not change keeps its
-original value, even when its row moves (rows are kept dense below the header).
-
+Reading the cells: ``workbook.py``; one sheet in memory and what a save writes: ``sheet.py``.
 Writers (``Database.writers``): xml (.xlsx/.xlsm, ``xmlwriter.py``), excel (xlwings), sql (ACE),
 openpyxl. Every save: safety copy -> write -> read back the written cells -> on failure restore
 the file and try the next writer.
@@ -16,305 +12,19 @@ import re
 import shutil
 import sys
 import time
-from datetime import date, datetime, time as day_time, timedelta
+from datetime import datetime
 from pathlib import Path
 
 from . import schema
-from .ooxml import column_letter, serial
-from .schema import SheetDef
-from .util import clean_path, is_blank, month_start, to_datetime, to_float, to_int, to_text, yes_no
-from .writers import CellOp, SheetOps
-
-
-class StoreError(Exception):
-    pass
+from .ooxml import column_letter
+from .sheet import Sheet, cell_at, cell_key, header_key, recompute_values, rows_from_matrix
+from .util import clean_path
+from .workbook import StoreError, read_sheets
+from .writers import SheetOps
 
 
 class ConflictError(StoreError):
     """The workbook was changed on disk after it was loaded."""
-
-
-def coerce(kind: str, value):
-    if is_blank(value):
-        return None
-    if kind == schema.INT:
-        return to_int(value)
-    if kind == schema.NUMBER:
-        return to_float(value)
-    if kind in (schema.DATE, schema.DATETIME):
-        moment = to_datetime(value)
-        if moment is not None and kind == schema.DATE:
-            moment = datetime(moment.year, moment.month, moment.day)
-        return moment
-    if kind == schema.MONTH:
-        return month_start(value)
-    if kind == schema.BOOL_TEXT:
-        return {True: schema.YES, False: schema.NO}.get(yes_no(value), to_text(value))
-    return to_text(value)
-
-
-_NUMBER_TEXT = re.compile(r"^[+-]?\d+(\.\d+)?$")
-
-
-def cell_key(value):
-    """Comparison key of a raw cell value: the file may return a date as a serial number, a
-    number as float, text with spaces around; Excel turns text like '123' into a number."""
-    if is_blank(value):
-        return None
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)):
-        return round(float(value), 9)
-    if isinstance(value, (datetime, date, day_time, timedelta)):
-        return round(serial(value), 6)
-    text = str(value).strip()
-    return round(float(text), 9) if _NUMBER_TEXT.match(text) else text
-
-
-def _comparable(value):
-    """Normalised in-memory value (numbers as rounded floats, text stripped)."""
-    if isinstance(value, bool) or value is None:
-        return value
-    if isinstance(value, (int, float)):
-        return round(float(value), 9)
-    if isinstance(value, datetime):
-        return value.replace(microsecond=0)
-    if isinstance(value, str):
-        return value.strip() or None
-    return value
-
-
-def _match_sheet(name: str, available: list[str], file_name: str) -> str:
-    if name in available:
-        return name
-    for candidate in available:
-        if candidate.strip().casefold() == name.casefold():
-            return candidate
-    raise StoreError(f"Sheet '{name}' not found in {file_name}. "
-                     f"Sheets in the file: {', '.join(available)}")
-
-
-def _cell(values, index: int):
-    return values[index] if values is not None and index < len(values) else None
-
-
-class Sheet:
-    def __init__(self, definition: SheetDef, headers: list[str], rows: list[dict]):
-        self.definition = definition
-        self.headers = headers
-        self.rows = rows
-        self.header_row = 1                 # Excel row of the header
-        self.header_keys = [_header_key(h) for h in headers]   # header cells as in the file
-        self.file_name = definition.name    # name of the sheet in the workbook
-        self.disk: dict[int, tuple] = {}    # Excel row -> raw cell values in the file (rows with content)
-        self.data_end = 1 + len(rows)       # last Excel row with data in the file
-        self.row_numbers: list[int] = list(range(2, 2 + len(rows)))   # Excel row of each loaded row
-        self._origin: dict[int, tuple[dict, int, tuple]] = {}         # id(row) -> (row, Excel row, values)
-        columns = {h: i for i, h in enumerate(headers)}
-        self.formula_columns = {columns[h] for h in definition.formulas if h in columns}
-        self.writable = [i for i, h in enumerate(headers) if h not in definition.read_only]
-
-    @property
-    def name(self) -> str:
-        return self.definition.name
-
-    def type_of(self, column: str) -> str:
-        return self.definition.type_of(column)
-
-    def new_row(self) -> dict:
-        return {header: None for header in self.headers}
-
-    def editable_headers(self) -> list[str]:
-        hidden = set(self.definition.read_only) | set(self.definition.formulas)
-        return [h for h in self.headers if not h.startswith("_col") and h not in hidden]
-
-    def data_columns(self) -> list[int]:
-        """Columns compared with the file: written and not formulas."""
-        return [i for i in self.writable if i not in self.formula_columns]
-
-    def next_id(self, column: str = "Id") -> int:
-        values = [to_int(row.get(column)) for row in self.rows]
-        values = [v for v in values if v is not None]
-        return (max(values) if values else 0) + 1
-
-    def values(self, row: dict) -> tuple:
-        return tuple(row.get(h) for h in self.headers)
-
-    def fingerprint(self) -> list[tuple]:
-        return [self.values(row) for row in self.rows]
-
-    def formula(self, column: int, excel_row: int) -> str:
-        """Formula of a formula column for one row, without '='."""
-        template = self.definition.formulas[self.headers[column]]
-        for i, header in enumerate(self.headers):
-            template = template.replace("{col:" + header + "}", column_letter(i + 1))
-        return template.replace("{row}", str(excel_row)).lstrip("=")
-
-    def output(self, row: dict) -> tuple:
-        """Cell values to write for a row: a cell unchanged since loading keeps its value from the
-        file (text in a number column, a number in a text column, time of day ...)."""
-        origin = self._origin.get(id(row))
-        if origin is None or origin[0] is not row:
-            return self.values(row)
-        raw, loaded = self.disk.get(origin[1]), origin[2]
-        out = []
-        for i, header in enumerate(self.headers):
-            value = row.get(header)
-            if raw is not None and (loaded[i] == value or _comparable(loaded[i]) == _comparable(value)):
-                value = _cell(raw, i)
-            out.append(value)
-        return tuple(out)
-
-    def changes(self) -> SheetOps:
-        """Cells to write so that the file holds the rows in memory (dense below the header)."""
-        first = self.header_row + 1
-        new_end = self.header_row + len(self.rows)
-        old_end = max(self.data_end, self.header_row)
-        plan = SheetOps(self.file_name, self.header_row, len(self.headers), old_end, new_end,
-                        formulas=set(self.formula_columns), writable=set(self.writable))
-        for number in range(first, max(new_end, old_end) + 1):
-            old = self.disk.get(number)
-            row = self.rows[number - first] if number <= new_end else None
-            if row is None:
-                if old is not None:
-                    plan.planned[number] = None
-                    plan.ops += [CellOp(number, c, None) for c in self.writable
-                                 if c in self.formula_columns or not is_blank(_cell(old, c))]
-                continue
-            origin = self._origin.get(id(row))
-            if origin is not None and origin[0] is row and origin[1] == number and origin[2] == self.values(row):
-                continue                                    # unchanged and in place
-            new = self.output(row)
-            plan.planned[number] = new
-            for c in self.writable:
-                same = old is not None and cell_key(_cell(old, c)) == cell_key(new[c])
-                if c in self.formula_columns:
-                    if not same:
-                        plan.ops.append(CellOp(number, c, new[c], self.formula(c, number), fresh=old is None))
-                elif not same:
-                    plan.ops.append(CellOp(number, c, new[c]))
-        return plan
-
-    def saved(self, plan: SheetOps) -> None:
-        """The plan is in the file now."""
-        for number, values in plan.planned.items():
-            if values is None:
-                self.disk.pop(number, None)
-            else:
-                self.disk[number] = values
-        self._remember(self.header_row + 1)
-
-    def _remember(self, first: int) -> None:
-        self.data_end = self.header_row + len(self.rows)
-        self.row_numbers = list(range(first, first + len(self.rows)))
-        self._origin = {id(row): (row, first + i, self.values(row)) for i, row in enumerate(self.rows)}
-
-
-def _clean_header(value, index: int) -> str:
-    text = to_text(value)
-    return text if text else f"_col{index}"
-
-
-def _header_key(value) -> str:
-    """Comparison key for headers: case, spaces, '_' and '-' ignored."""
-    text = (to_text(value) or "").casefold()
-    return "".join(ch for ch in text if ch.isalnum() or ch in "[]/()")
-
-
-def _find_header_row(definition: SheetDef, matrix: list[list]) -> int:
-    wanted = {_header_key(c) for c in definition.required}
-    best, best_hits = 0, -1
-    for index, row in enumerate(matrix[:15]):
-        hits = len(wanted & {_header_key(v) for v in row if not is_blank(v)})
-        if hits > best_hits:
-            best, best_hits = index, hits
-    return best
-
-
-_COLUMN_NAMES = {schema.CONTRACTS: schema.C, schema.TRANCHES: schema.T, schema.POS: schema.P}
-
-
-def _known_columns(definition: SheetDef) -> dict[str, str]:
-    """Header key -> column name used by the tool (headers differing in case/spacing are mapped)."""
-    names = [v for k, v in vars(_COLUMN_NAMES.get(definition.name, object)).items()
-             if not k.startswith("_") and isinstance(v, str)]
-    names += list(definition.required) + list(definition.types) + list(definition.formulas) \
-        + list(definition.read_only) + list(definition.key_columns)
-    return {_header_key(name): name for name in names}
-
-
-def _rows_from_matrix(definition: SheetDef, matrix: list[list], warnings: list[str] | None = None) -> Sheet:
-    if not matrix:
-        raise StoreError(f"Sheet '{definition.name}' is empty (missing header row).")
-    header_index = _find_header_row(definition, matrix)
-    header_row = matrix[header_index]
-    # columns: up to the last header or the last value in the data (unnamed columns move with the row)
-    width = max((i + 1 for i, v in enumerate(header_row) if not is_blank(v)), default=0)
-    for raw in matrix[header_index + 1:]:
-        for i in range(len(raw) - 1, width - 1, -1):
-            if not is_blank(raw[i]):
-                width = i + 1
-                break
-    known = _known_columns(definition)
-    headers, seen = [], set()
-    for i in range(width):
-        header = _clean_header(_cell(header_row, i), i + 1)
-        if not header.startswith("_col"):
-            header = known.get(_header_key(header), header)
-        if header in seen:
-            base, n = header, 2
-            while f"{base} ({n})" in seen:
-                n += 1
-            header = f"{base} ({n})"
-            if warnings is not None:
-                warnings.append(f"Sheet '{definition.name}': column '{base}' appears more than once; "
-                                f"column {column_letter(i + 1)} is read as '{header}'.")
-        seen.add(header)
-        headers.append(header)
-    missing = [col for col in definition.required if col not in headers]
-    if missing:
-        found = ", ".join(h for h in headers if not h.startswith("_col"))
-        raise StoreError(
-            f"Sheet '{definition.name}' is missing columns: {', '.join(missing)}.\n"
-            f"Header row {header_index + 1} contains: {found}")
-    kinds = [definition.type_of(h) for h in headers]
-    data = [i for i, h in enumerate(headers) if h not in definition.read_only and h not in definition.formulas]
-    rows, row_numbers, disk = [], [], {}
-    data_end = header_index + 1
-    for offset, raw in enumerate(matrix[header_index + 1:]):
-        number = header_index + 2 + offset
-        values = tuple(raw[:width]) + (None,) * (width - len(raw))
-        if all(is_blank(v) for v in values):
-            continue
-        disk[number] = values
-        if all(is_blank(values[i]) for i in data):
-            continue
-        data_end = number
-        rows.append({h: coerce(kinds[i], values[i]) for i, h in enumerate(headers)})
-        row_numbers.append(number)
-    sheet = Sheet(definition, headers, rows)
-    sheet.header_row = header_index + 1
-    sheet.header_keys = [_header_key(v) for v in list(header_row[:width]) + [None] * (width - len(header_row))]
-    sheet.disk = {n: v for n, v in disk.items() if n <= data_end}
-    sheet.data_end = data_end
-    sheet.row_numbers = row_numbers
-    recompute_values(sheet)
-    sheet._origin = {id(row): (row, n, sheet.values(row)) for row, n in zip(rows, row_numbers)}
-    return sheet
-
-
-def recompute_values(sheet: Sheet) -> None:
-    """Recompute formula columns in memory (cached values may be missing)."""
-    if sheet.name == schema.TRANCHES:
-        for row in sheet.rows:
-            row[schema.T.VALUE] = tranche_value(row)
-
-
-def tranche_value(row: dict) -> float | None:
-    """Value [EUR] = quantity x unit price (the formula of the column)."""
-    qty = to_float(row.get(schema.T.QUANTITY))
-    price = to_float(row.get(schema.T.UNIT_PRICE))
-    return round(qty * price, 2) if qty is not None and price is not None else None
 
 
 def _stamp(path: Path) -> tuple[int, int]:
@@ -351,7 +61,7 @@ class Database:
         started = time.perf_counter()
         matrices = self.read(list(schema.SHEETS))
         self.warnings = []
-        self.sheets = {name: _rows_from_matrix(d, matrices[name], self.warnings)
+        self.sheets = {name: rows_from_matrix(d, matrices[name], self.warnings)
                        for name, d in schema.SHEETS.items()}
         for name, sheet in self.sheets.items():
             sheet.file_name = self._actual.get(name, name)
@@ -422,10 +132,10 @@ class Database:
         matrices = self.read(list(self.sheets))
         others = []
         for name, sheet in self.sheets.items():
-            fresh = _rows_from_matrix(sheet.definition, matrices[name])
+            fresh = rows_from_matrix(sheet.definition, matrices[name])
             columns = sheet.data_columns()
             same = fresh.header_row == sheet.header_row and fresh.header_keys == sheet.header_keys and all(
-                cell_key(_cell(fresh.disk.get(n), c)) == cell_key(_cell(sheet.disk.get(n), c))
+                cell_key(cell_at(fresh.disk.get(n), c)) == cell_key(cell_at(sheet.disk.get(n), c))
                 for n in set(fresh.disk) | set(sheet.disk) for c in columns)
             if not same:
                 others.append(name)
@@ -522,12 +232,12 @@ class Database:
         for name, plan in plans.items():
             sheet, matrix = self.sheets[name], matrices[name]
             header = matrix[sheet.header_row - 1] if len(matrix) >= sheet.header_row else []
-            if any(key and _header_key(_cell(header, i)) != key for i, key in enumerate(sheet.header_keys)):
+            if any(key and header_key(cell_at(header, i)) != key for i, key in enumerate(sheet.header_keys)):
                 raise StoreError(f"Sheet '{name}': the header row changed after saving.")
             for op in plan.ops:
                 if op.formula is not None:
                     continue
-                found = _cell(matrix[op.row - 1] if op.row <= len(matrix) else None, op.col)
+                found = cell_at(matrix[op.row - 1] if op.row <= len(matrix) else None, op.col)
                 if cell_key(found) != cell_key(op.value):
                     raise StoreError(f"Sheet '{name}', cell {column_letter(op.col + 1)}{op.row}: "
                                      f"expected {op.value!r}, found {found!r} after saving.")
@@ -553,70 +263,3 @@ class Database:
             except OSError:
                 pass
         return target
-
-
-def read_sheets(path: Path, names: list[str | None]) -> dict:
-    """Cell values of workbook sheets: name (None = first sheet) -> (name in the file, rows).
-    python-calamine (fast, all formats), else pyxlsb (.xlsb) or openpyxl."""
-    path = Path(path)
-    result = _read_calamine(path, names)
-    if result is None:
-        result = _read_xlsb(path, names) if path.suffix.lower() == ".xlsb" else _read_openpyxl(path, names)
-    return result
-
-
-def _pick(name: str | None, available: list[str], file_name: str) -> str:
-    if name is None:
-        if not available:
-            raise StoreError(f"{file_name} has no sheets.")
-        return available[0]
-    return _match_sheet(name, available, file_name)
-
-
-def _read_calamine(path: Path, names) -> dict | None:
-    try:
-        from python_calamine import CalamineWorkbook
-    except ImportError:
-        return None
-    workbook = CalamineWorkbook.from_path(str(path))
-    try:
-        out = {}
-        for name in names:
-            actual = _pick(name, workbook.sheet_names, path.name)
-            out[name] = (actual, workbook.get_sheet_by_name(actual).to_python(skip_empty_area=False))
-        return out
-    finally:
-        getattr(workbook, "close", lambda: None)()
-
-
-def _read_openpyxl(path: Path, names) -> dict:
-    import openpyxl
-    workbook = openpyxl.load_workbook(path, data_only=True, read_only=True)
-    try:
-        out = {}
-        for name in names:
-            actual = _pick(name, workbook.sheetnames, path.name)
-            out[name] = (actual, [list(r) for r in workbook[actual].iter_rows(values_only=True)])
-        return out
-    finally:
-        workbook.close()
-
-
-def _read_xlsb(path: Path, names) -> dict:
-    try:
-        from pyxlsb import open_workbook
-    except ImportError as exc:  # pragma: no cover
-        raise StoreError("Reading .xlsb needs the 'pyxlsb' package.") from exc
-    out = {}
-    with open_workbook(str(path)) as workbook:
-        for name in names:
-            actual = _pick(name, workbook.sheets, path.name)
-            matrix = []
-            with workbook.get_sheet(actual) as sheet:
-                for row in sheet.rows():
-                    values = [None] * (max((c.c for c in row), default=-1) + 1)
-                    for cell in row:
-                        values[cell.c] = cell.v
-                    matrix.append(values)
-            out[name] = (actual, matrix)
-    return out

@@ -8,7 +8,7 @@ from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyMod
 from PySide6.QtGui import QFont
 
 from .. import schema
-from ..store import Sheet
+from ..sheet import Sheet
 from ..util import fmt_date, fmt_month, is_blank, to_float
 from .column_filter import matches
 

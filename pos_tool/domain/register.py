@@ -6,7 +6,8 @@ from datetime import datetime, time, timedelta
 from typing import Callable
 
 from ..schema import BUY, NO, SELL, YES, C, P, T
-from ..store import Database, tranche_value
+from ..sheet import tranche_value
+from ..store import Database
 from ..util import add_months, join_refs, month_start, norm_key, split_refs, to_datetime, to_float, to_int, to_text
 
 

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 
 from .. import schema
 from ..domain.missing import Cancelled
-from ..store import Sheet, coerce
+from ..sheet import Sheet, coerce
 from ..util import is_blank, norm_key
 from .column_filter import ColumnFilterRow, install_check_area as _install_area
 from .models import FilterProxy, SheetModel, display

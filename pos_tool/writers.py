@@ -1,12 +1,14 @@
 """What to write into the workbook (cell operations) and the openpyxl / Excel writers.
 
-``Sheet.changes`` (store.py) compares the file content with the rows in memory and returns the
+``Sheet.changes`` (sheet.py) compares the file content with the rows in memory and returns the
 cells to write; every writer (xml, sql, excel, openpyxl) just carries them out.
 """
 from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+
+from .workbook import StoreError
 
 
 @dataclass(frozen=True)
@@ -104,7 +106,6 @@ def blocks(plan: SheetOps, max_gap: int = 4) -> list[tuple[int, int, int, list[l
 
 
 def write_xlwings(path, plans: list[SheetOps]) -> None:  # pragma: no cover - needs Excel on Windows
-    from .store import StoreError
     try:
         import xlwings as xw
     except ImportError as exc:
