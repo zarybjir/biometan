@@ -47,8 +47,8 @@ Zadání a popis karet: `README.md`.
   pořadí cílová smlouva → nákupní smlouva → `default_entity`.
 - Pořadí zapisovačů v `Database.writers()` (auto): `excel` → `sql` → `openpyxl`. Excel s běžícím skrytým
   oknem uloží změnu exportu za ~0,8 s (diagnostika u uživatele); ACE na reálném .xlsb nepřijal adresaci
-  buněk (F1 neznámé) – viz `sqlwriter.probe`. SQL zapisovač: `sql` (ACE OLEDB, `sqlwriter.py`, jen změněné buňky,
-  HDR=NO a adresace `[List$A{r}:X{r}]`, pozice z `Sheet.row_numbers`) → `excel` → `openpyxl`.
+  buněk (F1 neznámé) – viz `sqlwriter.probe`. SQL zapisovač (`sqlwriter.py`): jen změněné buňky,
+  HDR=NO a adresace jedné buňky `[List$AV15:AV15]`, pozice z `Sheet.row_numbers`.
   SQL zápis se ověřuje zpětným čtením (`_verify`); při chybě se soubor obnoví ze zálohy a zkusí
   se další zapisovač. Testy SQL běží přes falešný ovladač `_fake_ace` v `tests/test_domain.py`.
 - Ukládají se jen změněné listy (porovnání se `snapshot` z načtení); přes Excel jen změněné
