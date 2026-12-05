@@ -90,7 +90,7 @@ def _files_for(folder: Path, number: str, recursive: bool) -> list[Path]:
     return found
 
 
-def find_documents(root: str | Path, lines: list[dict], search_all: bool = True) -> list[Path]:
+def find_documents(root: str | Path, lines: list[dict]) -> list[Path]:
     """Documents of the PoS (lines of one PoS number), month folders first, PDF first."""
     number = to_text(lines[0].get(P.NUMBER)) if lines else None
     if not number or not root:
@@ -103,7 +103,7 @@ def find_documents(root: str | Path, lines: list[dict], search_all: bool = True)
         found += _files_for(folder, number, recursive=False)
     if not found:
         found = _files_for(root, number, recursive=False)
-    if not found and search_all:
+    if not found:
         found = _files_for(root, number, recursive=True)
     order = {".pdf": 0}
     return sorted(dict.fromkeys(found), key=lambda p: (order.get(p.suffix.lower(), 1), p.name.casefold()))

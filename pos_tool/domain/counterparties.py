@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ..schema import P
+from ..store import read_sheets
 from ..util import fmt_date, is_blank, norm_key, to_datetime, to_text
 
 
@@ -23,9 +24,8 @@ class Party:
 
 
 class CounterpartyList:
-    def __init__(self, parties: list[Party] | None = None, source: str | None = None):
+    def __init__(self, parties: list[Party] | None = None):
         self.parties = parties or []
-        self.source = source
 
     @classmethod
     def load(cls, config: dict) -> "CounterpartyList":
@@ -38,7 +38,7 @@ class CounterpartyList:
         matrix = _read_matrix(file, config.get("sheet") or None)
         header_index = max(int(config.get("header_row") or 1), 1) - 1
         if len(matrix) <= header_index:
-            return cls(source=str(file))
+            return cls()
         headers = [norm_key(h) for h in matrix[header_index]]
         mapping = config.get("columns", {})
 
@@ -67,7 +67,7 @@ class CounterpartyList:
                 certificate=to_text(value(row, "certificate")),
                 valid_to=to_datetime(value(row, "valid_to")),
             ))
-        return cls(parties, str(file))
+        return cls(parties)
 
     def find(self, name_or_code) -> Party | None:
         key = norm_key(name_or_code)
@@ -83,28 +83,6 @@ class CounterpartyList:
 
 
 def _read_matrix(file: Path, sheet: str | None) -> list[list]:
-    if file.suffix.lower() in (".xlsx", ".xlsm", ".xlsb", ".xls"):
-        try:                                  # fast reader (Rust), same as the database
-            from python_calamine import CalamineWorkbook
-            wb = CalamineWorkbook.from_path(str(file))
-            try:
-                ws = wb.get_sheet_by_name(sheet) if sheet else wb.get_sheet_by_index(0)
-                return [[None if v == "" else v for v in row] for row in ws.to_python(skip_empty_area=False)]
-            finally:
-                getattr(wb, "close", lambda: None)()
-        except ImportError:
-            pass
-    if file.suffix.lower() == ".xlsb":
-        from pyxlsb import open_workbook
-        with open_workbook(str(file)) as wb:
-            with wb.get_sheet(sheet or wb.sheets[0]) as ws:
-                matrix = []
-                for row in ws.rows():
-                    values = [None] * (max((c.c for c in row), default=-1) + 1)
-                    for c in row:
-                        values[c.c] = c.v
-                    matrix.append(values)
-                return matrix
     if file.suffix.lower() == ".csv":
         import csv
         with file.open(encoding="utf-8-sig", newline="") as handle:
@@ -112,13 +90,7 @@ def _read_matrix(file: Path, sheet: str | None) -> list[list]:
             handle.seek(0)
             dialect = csv.Sniffer().sniff(sample, delimiters=";,\t")
             return [row for row in csv.reader(handle, dialect)]
-    import openpyxl
-    wb = openpyxl.load_workbook(file, data_only=True, read_only=True)
-    try:
-        ws = wb[sheet] if sheet else wb.worksheets[0]
-        return [list(r) for r in ws.iter_rows(values_only=True)]
-    finally:
-        wb.close()
+    return read_sheets(file, [sheet or None])[sheet or None][1]
 
 
 def check_pos_row(row: dict, parties: CounterpartyList) -> list[str]:

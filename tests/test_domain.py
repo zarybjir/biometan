@@ -284,12 +284,12 @@ def test_save_only_changed_and_clear_gaps(db_path):
 def test_readers_agree(db_path):
     import pos_tool.store as store
     fast = Database(db_path).load()
-    original = store.Database._read_calamine
-    store.Database._read_calamine = lambda self, names=None: None
+    original = store._read_calamine
+    store._read_calamine = lambda path, names: None
     try:
         slow = Database(db_path).load()
     finally:
-        store.Database._read_calamine = original
+        store._read_calamine = original
     for name in fast.sheets:
         assert fast.sheets[name].rows == slow.sheets[name].rows, name
 
@@ -880,3 +880,11 @@ def test_pos_number_pattern_checked_before_changes(db_path, settings, parties):
                           target_contract_number="S-001", issue_date=datetime(2026, 12, 3),
                           decide=lambda *_: True)
     assert len(db.tranches.rows) == tranches and not incoming.lines[0][P.FOLLOWING]
+
+
+def test_analytics_with_empty_tranches(db_path):
+    db = Database(db_path).load()
+    db.tranches.rows = []
+    result = analytics.overview(db, datetime(2026, 1, 1), datetime(2026, 12, 1))
+    assert result.metrics["Tranches in"] == 0
+    assert analytics.prediction(db, datetime(2026, 1, 1), datetime(2026, 12, 1), include_real=False) is not None

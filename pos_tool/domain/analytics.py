@@ -29,7 +29,9 @@ def _tranche_frame(db: Database) -> pd.DataFrame:
             "preliminary": register.is_preliminary(row),
         })
     columns = ["month", "contract", "counterparty", "entity", "direction", "volume", "value", "preliminary"]
-    return pd.DataFrame.from_records(records, columns=columns)
+    frame = pd.DataFrame.from_records(records, columns=columns)
+    # typed also when empty: frame[~frame["preliminary"]] must select rows
+    return frame.astype({"preliminary": bool, "volume": float, "value": float})
 
 
 def _in_range(frame: pd.DataFrame, start: datetime, end: datetime) -> pd.DataFrame:

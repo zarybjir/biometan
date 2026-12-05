@@ -361,60 +361,15 @@ class Database:
         return self
 
     def read(self, names: list[str]) -> dict[str, list[list]]:
-        """Cell values of the sheets (calamine, else pyxlsb / openpyxl)."""
+        """Cell values of the sheets; reader errors become StoreError."""
         try:
-            matrices = self._read_calamine(names)
-            if matrices is None:
-                matrices = self._read_xlsb(names) if self.path.suffix.lower() == ".xlsb" \
-                    else self._read_openpyxl(names)
-            return matrices
+            found = read_sheets(self.path, names)
         except StoreError:
             raise
         except Exception as exc:
             raise StoreError(f"The database file cannot be read ({self.path.name}): {exc}") from exc
-
-    def _read_calamine(self, names) -> dict[str, list[list]] | None:
-        """Fast reader (Rust) for .xlsb/.xlsx/.xlsm; None when the package is missing."""
-        try:
-            from python_calamine import CalamineWorkbook
-        except ImportError:
-            return None
-        workbook = CalamineWorkbook.from_path(str(self.path))
-        try:
-            out = {}
-            for name in names:
-                actual = self._actual[name] = _match_sheet(name, workbook.sheet_names, self.path.name)
-                out[name] = workbook.get_sheet_by_name(actual).to_python(skip_empty_area=False)
-            return out
-        finally:
-            close = getattr(workbook, "close", None)
-            if close:
-                close()
-
-    def _read_openpyxl(self, names) -> dict[str, list[list]]:
-        import openpyxl
-        workbook = openpyxl.load_workbook(self.path, data_only=True, read_only=True)
-        try:
-            out = {}
-            for name in names:
-                actual = self._actual[name] = _match_sheet(name, workbook.sheetnames, self.path.name)
-                out[name] = [list(r) for r in workbook[actual].iter_rows(values_only=True)]
-            return out
-        finally:
-            workbook.close()
-
-    def _read_xlsb(self, names) -> dict[str, list[list]]:
-        try:
-            from pyxlsb import open_workbook
-        except ImportError as exc:  # pragma: no cover
-            raise StoreError("Reading .xlsb needs the 'pyxlsb' package.") from exc
-        out = {}
-        with open_workbook(str(self.path)) as workbook:
-            for name in names:
-                actual = self._actual[name] = _match_sheet(name, workbook.sheets, self.path.name)
-                with workbook.get_sheet(actual) as sheet:
-                    out[name] = xlsb_matrix(sheet)
-        return out
+        self._actual.update({name: actual for name, (actual, _) in found.items()})
+        return {name: matrix for name, (_, matrix) in found.items()}
 
     def sheet(self, name: str) -> Sheet:
         return self.sheets[name]
@@ -600,12 +555,68 @@ class Database:
         return target
 
 
-def xlsb_matrix(sheet) -> list[list]:
-    """Rows of a pyxlsb sheet as lists of values."""
-    matrix = []
-    for row in sheet.rows():
-        values = [None] * (max((c.c for c in row), default=-1) + 1)
-        for cell in row:
-            values[cell.c] = cell.v
-        matrix.append(values)
-    return matrix
+def read_sheets(path: Path, names: list[str | None]) -> dict:
+    """Cell values of workbook sheets: name (None = first sheet) -> (name in the file, rows).
+    python-calamine (fast, all formats), else pyxlsb (.xlsb) or openpyxl."""
+    path = Path(path)
+    result = _read_calamine(path, names)
+    if result is None:
+        result = _read_xlsb(path, names) if path.suffix.lower() == ".xlsb" else _read_openpyxl(path, names)
+    return result
+
+
+def _pick(name: str | None, available: list[str], file_name: str) -> str:
+    if name is None:
+        if not available:
+            raise StoreError(f"{file_name} has no sheets.")
+        return available[0]
+    return _match_sheet(name, available, file_name)
+
+
+def _read_calamine(path: Path, names) -> dict | None:
+    try:
+        from python_calamine import CalamineWorkbook
+    except ImportError:
+        return None
+    workbook = CalamineWorkbook.from_path(str(path))
+    try:
+        out = {}
+        for name in names:
+            actual = _pick(name, workbook.sheet_names, path.name)
+            out[name] = (actual, workbook.get_sheet_by_name(actual).to_python(skip_empty_area=False))
+        return out
+    finally:
+        getattr(workbook, "close", lambda: None)()
+
+
+def _read_openpyxl(path: Path, names) -> dict:
+    import openpyxl
+    workbook = openpyxl.load_workbook(path, data_only=True, read_only=True)
+    try:
+        out = {}
+        for name in names:
+            actual = _pick(name, workbook.sheetnames, path.name)
+            out[name] = (actual, [list(r) for r in workbook[actual].iter_rows(values_only=True)])
+        return out
+    finally:
+        workbook.close()
+
+
+def _read_xlsb(path: Path, names) -> dict:
+    try:
+        from pyxlsb import open_workbook
+    except ImportError as exc:  # pragma: no cover
+        raise StoreError("Reading .xlsb needs the 'pyxlsb' package.") from exc
+    out = {}
+    with open_workbook(str(path)) as workbook:
+        for name in names:
+            actual = _pick(name, workbook.sheets, path.name)
+            matrix = []
+            with workbook.get_sheet(actual) as sheet:
+                for row in sheet.rows():
+                    values = [None] * (max((c.c for c in row), default=-1) + 1)
+                    for cell in row:
+                        values[cell.c] = cell.v
+                    matrix.append(values)
+            out[name] = (actual, matrix)
+    return out

@@ -31,6 +31,7 @@ Zadání a popis karet: `README.md`.
 - `pos_tool/domain/transfer.py` – export (převod certifikátů), nepřevedené objemy, číslování PoS.
 - `pos_tool/domain/analytics.py` – Overview a Prediction (pandas).
 - `pos_tool/domain/counterparties.py` – counterparty list (adresy, čísla certifikátů) a kontroly.
+  Sešity (databáze i counterparty list) čte jedna funkce `store.read_sheets` (calamine → pyxlsb/openpyxl).
 - `pos_tool/certificate.py` – vyplnění šablony PoS přímo v XML (zip).
 - `pos_tool/ui/` – okno a karty. `widgets.SheetTab` je společný základ karet Certificates/Tranches/Contracts.
 - `tests/fixtures.py` – smyšlená databáze se stejnou strukturou jako skutečný registr.
