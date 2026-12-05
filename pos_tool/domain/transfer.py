@@ -235,7 +235,32 @@ def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
 
     With ``ask`` the user is asked for everything that is missing (entity, PoS number pattern,
     addresses, certificate number, feedstock data) and the PoS is issued with whatever is
-    answered; without it missing optional data only produce warnings."""
+    answered; without it missing optional data only produce warnings. Three steps: check the
+    request and find the parties, build the outgoing lines and ask, then change the data."""
+    target, selections, warnings = _check_request(db, settings, selections, target_contract_number, target_tranche)
+    sides = _sides(db, settings, parties, ask, target, source_tranche)
+    previews = _previews(sides, selections, ask, settings, warnings)
+    return _issue(db, settings, sides, source_tranche, target, target_tranche, selections, previews,
+                  issue_date, decide, warnings)
+
+
+@dataclass
+class _Sides:
+    """Issuing entity and recipient of a transfer, and answers to store after saving."""
+    entity_code: str
+    entities: dict                  # copy of Settings entities (changed by "Remember")
+    pattern: str
+    supplier: Party
+    recipient: Party
+    remember: dict
+
+    @property
+    def entry(self) -> dict:
+        return self.entities[self.entity_code]
+
+
+def _check_request(db: Database, settings: Settings, selections: list[Selection], target_contract_number,
+                   target_tranche: dict | None) -> tuple[dict, list[Selection], list[str]]:
     selections = [s for s in selections if s.hhv and s.hhv > EPS]
     if not selections:
         raise TransferError("No certificate volume selected.")
@@ -253,9 +278,7 @@ def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
                                 f"{to_text(target.get(C.NUMBER))}.")
         if register.is_preliminary(target_tranche):
             raise TransferError("Certificates can be added to a real tranche only, not to a preliminary one.")
-
-    coefficient_default = settings.default("hhv_lhv_coefficient")
-    index = TransferIndex(db, coefficient_default)
+    index = TransferIndex(db, settings.default("hhv_lhv_coefficient"))
     for sel in selections:
         remaining = index.remaining(sel.line)
         if sel.hhv > remaining and sel.hhv - remaining < ROUNDING:
@@ -263,7 +286,11 @@ def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
         if sel.hhv > remaining + 1e-9:
             raise TransferError(
                 f"{line_ref(sel.line)}: requested {sel.hhv:.3f} MWh, available {remaining:.3f} MWh.")
+    return target, selections, warnings
 
+
+def _sides(db: Database, settings: Settings, parties: CounterpartyList, ask: Ask | None,
+           target: dict, source_tranche: dict) -> _Sides:
     remember: dict = {}
     entities = {code: dict(cfg) for code, cfg in settings["entities"].items()}
     source_contract = register.find_contract(db, source_tranche.get(T.CONTRACT))
@@ -292,15 +319,19 @@ def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
     error = pattern_error(pattern)
     if error:
         raise TransferError(error)
-    supplier = resolve_entity(settings, parties, entity_code)
-    recipient = resolve_counterparty(parties, target.get(C.COUNTERPARTY), settings)
+    return _Sides(entity_code, entities, pattern, resolve_entity(settings, parties, entity_code),
+                  resolve_counterparty(parties, target.get(C.COUNTERPARTY), settings), remember)
 
-    # Outgoing lines as they will be issued; empty fields are asked for before anything is changed
+
+def _previews(sides: _Sides, selections: list[Selection], ask: Ask | None, settings: Settings,
+              warnings: list[str]) -> list[dict]:
+    """Outgoing lines as they will be issued; empty fields are asked for before anything is changed."""
+    supplier, recipient = sides.supplier, sides.recipient
     previews = []
     for sel in selections:
         row = dict(sel.line)
         row.update({
-            P.SUPPLIER: supplier.name or to_text(entity_code),
+            P.SUPPLIER: supplier.name or to_text(sides.entity_code),
             P.SUPPLIER_ADDRESS: supplier.address,
             P.RECIPIENT: recipient.name or None,
             P.RECIPIENT_ADDRESS: recipient.address,
@@ -316,16 +347,22 @@ def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
     first = previews[0]
     for column, key in ((P.SUPPLIER_ADDRESS, "address"), (P.CERTIFICATE, "certificate")):
         if column in remembered and first.get(column):
-            entry[key] = first.get(column)
-            remember["entities"] = entities
+            sides.entry[key] = first.get(column)
+            sides.remember["entities"] = sides.entities
     if P.RECIPIENT_ADDRESS in remembered and first.get(P.RECIPIENT):
-        remember["counterparty_info"] = missing.remember_party(
+        sides.remember["counterparty_info"] = missing.remember_party(
             settings, first.get(P.RECIPIENT), address=first.get(P.RECIPIENT_ADDRESS))
     if is_blank(first.get(P.CERTIFICATE)):
-        warnings.append(f"No certificate number for {supplier.name or entity_code}; the PoS was issued without it.")
+        warnings.append(f"No certificate number for {supplier.name or sides.entity_code}; "
+                        "the PoS was issued without it.")
     if is_blank(first.get(P.RECIPIENT_ADDRESS)):
         warnings.append(f"No address for {first.get(P.RECIPIENT) or 'the recipient'}; the PoS was issued without it.")
+    return previews
 
+
+def _issue(db: Database, settings: Settings, sides: _Sides, source_tranche: dict, target: dict,
+           target_tranche: dict | None, selections: list[Selection], previews: list[dict],
+           issue_date: datetime, decide, warnings: list[str]) -> TransferResult:
     total = sum(s.hhv for s in selections)
     ci = register.weighted_ci((to_float(row.get(P.CI)), s.hhv) for row, s in zip(previews, selections))
     if ci is None:
@@ -341,8 +378,9 @@ def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
         groups.setdefault(norm_key(sel.line.get(P.NUMBER)), []).append((sel, preview))
     numbers: list[str] = []
     for _ in groups:
-        numbers.append(next_pos_number(db, pattern, issue_date, set(numbers)))
+        numbers.append(next_pos_number(db, sides.pattern, issue_date, set(numbers)))
 
+    first = previews[0]
     if target_tranche is not None:
         tranche, action = target_tranche, "extended"
         register.add_to_tranche(target, tranche, round(total, 3), ci)
@@ -353,6 +391,7 @@ def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
             entity_name=first.get(P.SUPPLIER) or None, counterparty_name=first.get(P.RECIPIENT) or None)
     register.link_tranches(source_tranche, tranche)
 
+    coefficient_default = settings.default("hhv_lhv_coefficient")
     new_rows: list[dict] = []
     for number, group in zip(numbers, groups.values()):
         for line_no, (sel, preview) in enumerate(group, start=1):
@@ -379,8 +418,7 @@ def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
             src[P.FOLLOWING] = join_refs(split_refs(src.get(P.FOLLOWING)) + [number])
             db.pos.rows.append(row)
             new_rows.append(row)
-
-    return TransferResult(numbers, tranche, action, new_rows, warnings, remember)
+    return TransferResult(numbers, tranche, action, new_rows, warnings, sides.remember)
 
 
 def apply_remembered(settings: Settings, result: TransferResult) -> bool:

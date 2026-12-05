@@ -257,7 +257,7 @@ def test_save_and_reset_layout(window):
 
 
 def test_change_quantity_dialog(window, monkeypatch):
-    from pos_tool.ui.tabs_sheets import QuantityDialog
+    from pos_tool.ui.tab_tranches import QuantityDialog
     from PySide6.QtWidgets import QDialog
     win, db, _ = window
     export = win.export_tab

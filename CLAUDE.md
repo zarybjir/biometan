@@ -19,21 +19,28 @@ Zadání a popis karet: `README.md`.
 
 - `pos_tool/schema.py` – názvy sloupců 1:1 podle hlavičky v Excelu (včetně překlepů jako
   `Total emmissions`, `low ILUC risk ` s mezerou na konci), typy sloupců, povinné sloupce, vzorce.
-- `pos_tool/store.py` – načtení/uložení databáze. Čtení přes python-calamine (rychlé), záložně
-  pyxlsb/openpyxl. `Sheet.changes()` spočítá změněné buňky (`writers.CellOp`/`SheetOps`), zapisovače
-  je jen provedou: `xmlwriter.py` (`.xlsx/.xlsm`), `writers.py` (Excel přes xlwings, openpyxl),
-  `sqlwriter.py` (ACE). Zálohy, kontrola změn obsahu před uložením.
+- `pos_tool/workbook.py` – čtení buněk listů (`read_sheets`: python-calamine, záložně pyxlsb/openpyxl),
+  `StoreError`. Sešity (databáze i counterparty list) čte jen tato funkce.
+- `pos_tool/sheet.py` – list v paměti (`Sheet`), převod hlavičky a řádků (`rows_from_matrix`),
+  `coerce`, `cell_key`, `tranche_value`. `Sheet.changes()` spočítá změněné buňky (`writers.CellOp`/`SheetOps`).
+- `pos_tool/store.py` – `Database`: načtení, uložení (zapisovače jen provedou `SheetOps`:
+  `xmlwriter.py` pro `.xlsx/.xlsm`, `writers.py` Excel přes xlwings a openpyxl, `sqlwriter.py` ACE),
+  zálohy, kontrola změn obsahu před uložením.
 - `pos_tool/ooxml.py` – společné pomocné funkce pro XML uvnitř `.xlsx` (buňky, vazby, `calcPr`, zip).
 - `pos_tool/domain/register.py` – smlouvy a tranše: cena podle CI, předběžné tranše, nahrazování.
   Plán předběžných tranší (`save_preliminary_plan`) upravuje existující řádky na místě (stejný měsíc
   přednostně), přidává/maže jen rozdíl; prázdné CI zůstává prázdné (cena = `Price_Base`).
-  Hodnota tranše: `store.tranche_value`; přepis odkazů Source/Destination: `register._rewrite_refs`.
+  Hodnota tranše: `sheet.tranche_value`; přepis odkazů Source/Destination: `register._rewrite_refs`.
 - `pos_tool/domain/transfer.py` – export (převod certifikátů), nepřevedené objemy, číslování PoS.
+  `transfer()` má tři kroky: `_check_request` + `_sides` (entita, vzor čísla, strany) → `_previews`
+  (odchozí řádky a dotazy na chybějící údaje) → `_issue` (čísla PoS, tranše, nové řádky).
 - `pos_tool/domain/analytics.py` – Overview a Prediction (pandas).
 - `pos_tool/domain/counterparties.py` – counterparty list (adresy, čísla certifikátů) a kontroly.
-  Sešity (databáze i counterparty list) čte jedna funkce `store.read_sheets` (calamine → pyxlsb/openpyxl).
 - `pos_tool/certificate.py` – vyplnění šablony PoS přímo v XML (zip).
-- `pos_tool/ui/` – okno a karty. `widgets.SheetTab` je společný základ karet Certificates/Tranches/Contracts.
+- `pos_tool/ui/` – okno a karty, jedna karta = jeden modul (`tab_certificates.py`, `tab_tranches.py`,
+  `tab_contracts.py`, `tab_export.py`, `tab_settings.py`, `tabs_analytics.py`). `widgets.SheetTab` je
+  společný základ karet listů (mazání: `marked_rows` → potvrzení → `remove` → `after_delete` → uložení);
+  `tabs_analytics.AnalyticsTab` počítá jen viditelnou kartu.
 - `tests/fixtures.py` – smyšlená databáze se stejnou strukturou jako skutečný registr.
 
 ## Pravidla a rozhodnutí
@@ -99,6 +106,7 @@ Zadání a popis karet: `README.md`.
   přes `Contract_Number` + `Tranche number`. Při změně čísla smlouvy/tranše se řádky PoS a odkazy
   Source/Destination přesouvají (`register.rename_tranche`, `rename_contract_pos`).
 - Odebrání řádků z tranše: `transfer.remove_from_tranche` (vrací objem zdrojům, `register.remove_link`).
+  Mazání řádků v Certificates jde přes ni (`CertificatesTab.remove`); smazaná tranše → `register.unlink_tranche`.
   PoS se nerozděluje: část řádků víceřádkového PoS se jen vynuluje (množství 0, `Sn` a CI beze změny);
   bez řádku s množstvím PoS zaniká celý.
   Změna množství řádků vydaného PoS: `transfer.set_line_quantities` (navýšení jen z volného
@@ -116,6 +124,8 @@ Zadání a popis karet: `README.md`.
 - Směr smlouvy podle `Entity_Position`: `Buy` = příchozí, `Sell` = odchozí.
 - Cena: `Price_Base + (CI_Base − CI) × Price_Step`, zaokrouhleno na 2 desetinná místa.
 - Hodnoty, které na PoS chybí, se doplňují z `Settings.defaults`, ne natvrdo v kódu.
+- Settings: vzory čísel PoS se kontrolují před jakýmkoli přiřazením; polí entit je tolik, kolik entit,
+  plus jedno prázdné.
 - `settings.json` se zapisuje atomicky (dočasný soubor + `os.replace`); nečitelný soubor se při startu
   přejmenuje na `settings.json.bad` a důvod je ve stavovém řádku (`Settings.load_error`).
 - Skutečná data (databáze `.xlsb`, e-maily `.msg`, counterparty list) do repozitáře nepatří –
@@ -125,6 +135,10 @@ Zadání a popis karet: `README.md`.
 
 ## Styl
 
+- Importy na začátku modulu; odložené jen pandas a volitelné balíčky (xlwings, pywin32, openpyxl,
+  pyxlsb, calamine) a zapisovače ve `store` (cyklus/rychlý start). Atributy zakládat v `__init__`.
+- Úpravy dat z UI přes `widgets.attempt` (chyba → `state.discard()` + hláška); dotaz na náhradu
+  předběžné tranše `dialogs.replace_decision`.
 - Texty v aplikaci jsou anglicky (stejně jako názvy karet a sloupců) a v neutrálním tónu.
 - Vzhled: čistý plochý styl, jedna akcentová barva, světlý/tmavý režim. Barvy a QSS jen v
   `ui/theme.py`, ikonky v `ui/icons/`. Tabulky přes `style_table()`, tlačítka přes `widgets.button()`

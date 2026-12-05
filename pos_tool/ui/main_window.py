@@ -16,7 +16,9 @@ from .tab_export import ExportTab
 from .tab_import import ImportTab
 from .tab_settings import SettingsTab
 from .tabs_analytics import OverviewTab, PredictionTab
-from .tabs_sheets import CertificatesTab, ContractsTab, TranchesTab
+from .tab_certificates import CertificatesTab
+from .tab_contracts import ContractsTab
+from .tab_tranches import TranchesTab
 from .theme import apply_theme
 
 

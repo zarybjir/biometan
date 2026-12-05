@@ -21,6 +21,8 @@ Volitelně lze jako argument předat cestu k databázi: `python -m pos_tool "C:\
 
 Po prvním spuštění se otevře karta **Settings**: zadejte cestu k databázi, složku pro certifikáty,
 counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v counterparty listu.
+Pro každou entitu je jedna sada polí a vždy jedna prázdná pro další entitu. Nastavení se uloží jen
+celé: s chybným vzorem čísla PoS se neuloží nic.
 
 ## Karty
 
@@ -81,6 +83,10 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
   odkazy `Source`/`Destination` bez zbývajících řádků se odstraní. U nákupní tranše jen celý PoS:
   řádkům se zruší číslo tranše (nejde u řádků, které už byly převedeny). Prázdnou tranši lze rovnou
   smazat. Vygenerované soubory certifikátů zůstávají ve výstupní složce.
+- **Mazání řádků v Certificates** (Delete): řádek, který patří do tranše, se odebere stejně jako přes
+  „Remove selected“ (objem se vrátí zdrojům, upraví se tranše a odkazy; řádky víceřádkového PoS
+  mohou zůstat s nulovým množstvím). Příchozí řádek, který už byl převeden, smazat nejde. Při smazání
+  tranše (Tranches nebo předběžné tranše se smlouvou) se odstraní i odkazy na ni v `Source`/`Destination`.
 - **Změna množství řádků** (detail prodejní tranše → „PoS list“ → označit řádky → „Change quantity“;
   bez označení všechny řádky): nové HHV každého řádku v rozsahu 0 až aktuální množství + volný objem
   zdrojového řádku. Snížení vrátí rozdíl do zdrojové (nákupní) tranše, navýšení ho ze zdrojového
