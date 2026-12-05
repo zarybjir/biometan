@@ -31,7 +31,7 @@ celé: s chybným vzorem čísla PoS se neuloží nic.
 | Import | Zatím neimplementováno. |
 | Export | Výběr měsíce → příchozí tranše (nákupní smlouvy). Výběr certifikátů a objemu HHV (i částečně), cílová smlouva (výchozí `Following_Contract`), převod: nové PoS řádky, nová tranše pod prodejní smlouvou, vyplněný certifikát ze šablony. |
 | Certificates | List `PoS` 1:1 se zaškrtávacími poli, filtr, řazení, editace v panelu vpravo (Save / Refresh / Delete), vytvoření tranše z označených řádků (**Create tranche**), generování certifikátu, kontrola proti counterparty listu. |
-| Tranches | List `Tranches` 1:1, editace, přidání, filtr, přepočet ceny ze smlouvy. |
+| Tranches | List `Tranches` 1:1, editace, přidání, filtr, přepočet ceny ze smlouvy, otevření faktury. |
 | Contracts | List `Contracts` 1:1, editace, přidání; vpravo seznam všech tranší smlouvy (skutečné i předběžné, dvojklik otevře tranši) a plán dodávek (měsíc, objem, CI) → předběžné tranše, tlačítko „Update plan“. |
 | Overview | Objemy in/out, fakturace, počty PoS, tranší a smluv za rok nebo vlastní období; volitelně s předběžnými tranšemi. |
 | Prediction | Dodávky a peníze in/out po měsících z tranší, celkem nebo po smlouvách. |
@@ -131,6 +131,15 @@ celé: s chybným vzorem čísla PoS se neuloží nic.
   („Certificate documents“) ve složkách `<rok>/<měsíc>` a `<měsíc>` (podle data vystavení a měsíce
   dodávky; názvy jako `11`, `2026-11`, `listopad`), pak v celé složce. Soubor musí mít v názvu číslo
   PoS (na velikosti písmen, mezerách, pomlčkách a podtržítkách nezáleží). Více nálezů → výběr, nic → hláška.
+- **Otevření faktury** (Tranches → Open invoice): faktury jsou uložené u PoS dokladů, hledá se stejně
+  podle `Invoice number` tranše (více čísel oddělených `;` se hledá každé zvlášť) ve složkách měsíců
+  jejích PoS a měsíce tranše.
+- **Otevření smlouvy** (Contracts → Open contract): složka smluv ze Settings („Contracts (archive)“)
+  s podsložkami po letech (`2026`, `Smlouvy 2026`); nejdřív roky z `Deal_Date`, `Start_Date` a
+  `End_Date`, pak celá složka. V názvu souboru je naše číslo smlouvy nebo číslo protistrany.
+- **Ruční úprava řádku PoS** (Certificates): když se změní objem, CI, Sn, koeficient, smlouva nebo
+  tranše řádku, aplikace se zeptá, jestli přepočítat jeho tranši (objem = součet HHV řádků, CI, cena,
+  hodnota). Navázané tranše (Source/Destination) ani odchozí PoS se nemění – ty je potřeba upravit ručně.
 - **Chybějící údaje**: když při vystavení PoS (Export, Generate certificate) chybí entita, vzor čísla
   PoS, adresy, číslo certifikátu, surovina, země původu nebo CI, aplikace se na ně zeptá v jednom
   okně. Co zůstane prázdné, bude prázdné i na PoS (a objeví se v poznámkách). Adresy a číslo

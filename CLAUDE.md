@@ -127,7 +127,11 @@ Zadání a popis karet: `README.md`.
 - Rozvržení: `ui/layout.py` (`capture`/`apply`/`reset`), uloží se jen tlačítkem v Settings
   (`settings["layout"]`), widgety se párují podle pořadí v okně.
 - Dvojklik v PoS listu tranše → `MainWindow.open_certificate` → `SheetTab.show_record`.
-- Doklady PoS hledá `archive.find_documents` (Settings `certificate_archive`).
+- Doklady PoS hledá `archive.find_documents` (Settings `certificate_archive`), faktury tranše
+  `archive.find_invoices` (ve stejném archivu u PoS), smlouvy `archive.find_contract_documents`
+  (Settings `contract_archive`, podsložky po letech). Otevření s výběrem: `ui/documents.open_document`.
+- Ruční úprava řádku PoS v Certificates (`TRANCHE_COLUMNS`) → dotaz Ano/Ne → `transfer.recalculate_tranche`
+  (jen tranše řádku, navázané tranše a odchozí PoS se nemění).
 - Chybějící údaje se nehlásí chybou, ale dotazem (`domain/missing.py`, dialog `ui/dialogs.py`):
   doménové funkce dostanou `ask` a dotazy pokládají před jakoukoli změnou dat; zrušení = `Cancelled`.
   Zapamatované adresy protistran jsou v Settings `counterparty_info`.

@@ -11,10 +11,11 @@ from PySide6.QtWidgets import (
     QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout,
 )
 
-from .. import schema
+from .. import archive, schema
 from ..domain import register
 from ..schema import C, T
 from ..util import add_months, fmt_month, fmt_number, norm_key, to_float, to_int, to_text
+from . import documents
 from .ref_picker import choice_field
 from .theme import style_table
 from .widgets import SheetTab, attempt, button, month_edit, qdate_to_datetime
@@ -186,6 +187,10 @@ class ContractsTab(SheetTab):
 
     def __init__(self, state, parent=None):
         super().__init__(state, parent)
+        self.document_btn = button("Open contract", tooltip="Open the contract document of the selected contract "
+                                                            "from the contract folder (Settings)")
+        self.document_btn.clicked.connect(self.open_document)
+        self.toolbar.insertWidget(3, self.document_btn)
         self.tranche_list = TranchesPanel()
         self.plan = PlanPanel()
         self.plan.update_btn.clicked.connect(self.update_plan)
@@ -214,6 +219,17 @@ class ContractsTab(SheetTab):
         self.tranche_list.load(tranches)
         if not self.plan.changed():
             self.plan.load([t for t in tranches if register.is_preliminary(t)], self.plan.default_ci)
+
+    def open_document(self) -> None:
+        rows = self.selected_rows() or ([self.current] if self.current is not None and not self.is_new else [])
+        if not rows:
+            QMessageBox.information(self, "Open contract", "Select a contract first.")
+            return
+        contract = rows[0]
+        root = self.state.settings.get("contract_archive")
+        documents.open_document(self, "Open contract", root, "Contracts (archive)",
+                                f"contract {to_text(contract.get(C.NUMBER)) or ''}",
+                                lambda: archive.find_contract_documents(root, contract))
 
     def plan_errors(self) -> list[str]:
         return ["Every planned tranche needs a volume above 0."] if any(p.volume <= 0 for p in self.plan.rows()) else []

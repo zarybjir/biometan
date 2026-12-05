@@ -1,9 +1,11 @@
-"""Find the document (PDF, scan, xlsx) of a PoS in the certificate archive folder.
+"""Find documents (PDF, scan, xlsx) of PoS, invoices and contracts in archive folders.
 
-Folder layout as used by the user: ``<archive>/<year>/<month>/`` for older certificates and
-``<archive>/<month>/`` for current ones. Month folders may be named e.g. ``11``, ``2026-11``,
-``11_2026``, ``November`` or ``listopad``. A file belongs to a PoS when its name contains the
-PoS number (case, spaces, dashes and underscores ignored).
+Certificate archive: ``<archive>/<year>/<month>/`` for older certificates and ``<archive>/<month>/``
+for current ones. Month folders may be named e.g. ``11``, ``2026-11``, ``11_2026``, ``November`` or
+``listopad``. Invoices are stored with the PoS documents (same month folders).
+Contract archive: ``<archive>/<year>/``.
+A file belongs to a PoS / invoice / contract when its name contains the number (case, spaces,
+dashes, dots and underscores ignored).
 """
 from __future__ import annotations
 
@@ -11,8 +13,8 @@ import re
 from datetime import datetime
 from pathlib import Path
 
-from .schema import P
-from .util import month_start, to_text
+from .schema import C, P, T
+from .util import month_start, split_refs, to_datetime, to_text
 
 DOCUMENT_SUFFIXES = {".pdf", ".xlsx", ".xlsm", ".xls", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".msg", ".eml",
                      ".docx", ".doc"}
@@ -90,20 +92,70 @@ def _files_for(folder: Path, number: str, recursive: bool) -> list[Path]:
     return found
 
 
+def _check_root(root: str | Path, what: str) -> Path:
+    root = Path(root)
+    if not root.is_dir():
+        raise FileNotFoundError(f"{what} folder not found: {root}")
+    return root
+
+
+def find_files(root: Path, numbers: list[str], folders: list[Path]) -> list[Path]:
+    """Files whose name contains one of the numbers; for each number in ``folders`` first, then
+    directly in the root, then anywhere below it. PDF first."""
+    found: list[Path] = []
+    for number in [n for n in numbers if n]:
+        for search in ([(f, False) for f in folders], [(root, False)], [(root, True)]):
+            hits = [p for folder, recursive in search for p in _files_for(folder, number, recursive)]
+            if hits:
+                found += hits
+                break
+    order = {".pdf": 0}
+    return sorted(dict.fromkeys(found), key=lambda p: (order.get(p.suffix.lower(), 1), p.name.casefold()))
+
+
 def find_documents(root: str | Path, lines: list[dict]) -> list[Path]:
     """Documents of the PoS (lines of one PoS number), month folders first, PDF first."""
     number = to_text(lines[0].get(P.NUMBER)) if lines else None
     if not number or not root:
         return []
-    root = Path(root)
-    if not root.is_dir():
-        raise FileNotFoundError(f"Certificate folder not found: {root}")
-    found: list[Path] = []
-    for folder in candidate_folders(root, _months(lines)):
-        found += _files_for(folder, number, recursive=False)
-    if not found:
-        found = _files_for(root, number, recursive=False)
-    if not found:
-        found = _files_for(root, number, recursive=True)
-    order = {".pdf": 0}
-    return sorted(dict.fromkeys(found), key=lambda p: (order.get(p.suffix.lower(), 1), p.name.casefold()))
+    root = _check_root(root, "Certificate")
+    return find_files(root, [number], candidate_folders(root, _months(lines)))
+
+
+def find_invoices(root: str | Path, tranche: dict, lines: list[dict]) -> list[Path]:
+    """Invoice documents of a tranche (``Invoice number``, several separated by ;), stored with the
+    PoS documents: month folders of the PoS lines and of the tranche first."""
+    numbers = split_refs(tranche.get(T.INVOICE))
+    if not numbers or not root:
+        return []
+    root = _check_root(root, "Certificate")
+    months = _months(lines)
+    for column in (T.DELIVERY_MONTH, T.ACCOUNTING_MONTH, T.DELIVERY_DATE):
+        month = month_start(tranche.get(column))
+        if month is not None and month not in months:
+            months.append(month)
+    return find_files(root, numbers, candidate_folders(root, months))
+
+
+def year_folders(root: Path, years: list[int]) -> list[Path]:
+    """Subfolders of the root named by one of the years (e.g. ``2026``, ``Contracts 2026``)."""
+    try:
+        children = [p for p in root.iterdir() if p.is_dir()]
+    except OSError:
+        return []
+    return [child for year in years for child in children if str(year) in re.findall(r"\d{4}", child.name)]
+
+
+def find_contract_documents(root: str | Path, contract: dict) -> list[Path]:
+    """Documents of a contract (our or the counterparty's contract number in the file name), year
+    folders of the deal, start and end date first."""
+    numbers = [to_text(contract.get(C.NUMBER)), to_text(contract.get(C.CP_NUMBER))]
+    if not any(numbers) or not root:
+        return []
+    root = _check_root(root, "Contract")
+    years: list[int] = []
+    for column in (C.DEAL_DATE, C.START, C.END):
+        moment = to_datetime(contract.get(column))
+        if moment is not None and moment.year not in years:
+            years.append(moment.year)
+    return find_files(root, [n for n in numbers if n], year_folders(root, years))

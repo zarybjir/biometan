@@ -7,11 +7,12 @@ from PySide6.QtWidgets import (
     QMessageBox, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from .. import schema
+from .. import archive, schema
 from ..domain import register, transfer
 from ..schema import C, P, T
 from ..sheet import tranche_value
 from ..util import fmt_month, fmt_number, norm_key, to_int, to_text
+from . import documents
 from .ref_picker import RefsField, choice_field
 from .theme import style_table
 from .widgets import SheetTab, attempt, button
@@ -28,6 +29,22 @@ class TranchesTab(SheetTab):
 
     def pricing(self) -> register.Pricing:
         return register.Pricing.from_settings(self.state.settings)
+
+    def open_invoice(self) -> None:
+        rows = self.selected_rows() or ([self.current] if self.current is not None and not self.is_new else [])
+        if not rows:
+            QMessageBox.information(self, "Open invoice", "Select a tranche first.")
+            return
+        tranche = rows[0]
+        if not to_text(tranche.get(T.INVOICE)):
+            QMessageBox.information(self, "Open invoice", f"Tranche {register.tranche_ref(tranche)} has no "
+                                                          "Invoice number.")
+            return
+        lines = register.pos_lines_of_tranche(self.state.db, tranche.get(T.CONTRACT), tranche.get(T.NUMBER))
+        root = self.state.settings.get("certificate_archive")
+        documents.open_document(self, "Open invoice", root, "Certificate documents (archive)",
+                                f"invoice {to_text(tranche.get(T.INVOICE))}",
+                                lambda: archive.find_invoices(root, tranche, lines))
 
     def custom_fields(self) -> dict:
         return {T.POSITION: lambda: choice_field([schema.BUY, schema.SELL]),
@@ -59,9 +76,13 @@ class TranchesTab(SheetTab):
         self.show_preliminary.setChecked(True)
         self.show_preliminary.toggled.connect(self._apply_preliminary)
         self.price_btn = button("Recalculate price", tooltip="Unit price from the contract and CI")
+        self.invoice_btn = button("Open invoice", tooltip="Open the invoice of the selected tranche (Invoice number "
+                                                          "in the file name) from the certificate folder (Settings)")
         self.toolbar.insertWidget(3, self.price_btn)
-        self.toolbar.insertWidget(4, self.show_preliminary)
+        self.toolbar.insertWidget(4, self.invoice_btn)
+        self.toolbar.insertWidget(5, self.show_preliminary)
         self.price_btn.clicked.connect(self.recalculate_price)
+        self.invoice_btn.clicked.connect(self.open_invoice)
         self.on_add_certificates = None     # set by the main window: callable(contract, tranche number)
         self.on_open_certificate = None     # set by the main window: callable(PoS line)
 

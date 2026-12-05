@@ -3,35 +3,32 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QItemSelectionModel, Qt, QUrl
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QApplication, QComboBox, QInputDialog, QLabel, QMessageBox
+from PySide6.QtCore import QItemSelectionModel
+from PySide6.QtWidgets import QComboBox, QLabel, QMessageBox
 
 from .. import archive, certificate, schema
 from ..domain import missing, register, transfer
 from ..domain.counterparties import check_pos_row
 from ..schema import P, T
 from ..util import fmt_month, fmt_number, norm_key, to_int, to_text
+from . import documents
 from .dialogs import asker, replace_decision
 from .widgets import SheetTab, attempt, button
-
-
-def open_path(path: str | Path) -> None:
-    """Open a file or folder with the program the system uses for it."""
-    if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
-        raise OSError(f"No program opened {path}")
 
 
 class CertificatesTab(SheetTab):
     sheet_name = schema.POS
     checkable = True
     direction: QComboBox | None = None     # created after the base class loads the data
+    # columns of a line that change the quantity, CI or membership of its tranche
+    TRANCHE_COLUMNS = (P.HHV, P.LHV, P.MJ, P.COEFFICIENT, P.CI, P.SN, P.CONTRACT, P.TRANCHE)
 
     def __init__(self, state, parent=None):
         super().__init__(state, parent)
         self.direction = QComboBox()
         self.direction.addItems(["All", "Incoming", "Outgoing"])
         self.direction.currentIndexChanged.connect(self._apply_direction)
+        self.affected_tranches: list[tuple] = []    # (contract, tranche number) of the edited line
         self.generate_btn = button("Generate certificate", tooltip="Fill the PoS template for the checked PoS")
         self.check_btn = button("Check counterparties", tooltip="Compare checked lines with the counterparty list")
         self.folder_btn = button("Open output folder")
@@ -89,6 +86,34 @@ class CertificatesTab(SheetTab):
         if self.direction is not None:
             self._apply_direction()
 
+    def before_save(self, row: dict, values: dict) -> bool:
+        """Remember the tranche(s) of the line when a value that matters for the tranche changes."""
+        self.affected_tranches = []
+        new = {**row, **values}
+        if self.is_new or any(c in values and values.get(c) != row.get(c) for c in self.TRANCHE_COLUMNS):
+            for line in ([] if self.is_new else [row]) + [new]:
+                key = (line.get(P.CONTRACT), to_int(line.get(P.TRANCHE)))
+                if key[1] is not None and key not in self.affected_tranches:
+                    self.affected_tranches.append(key)
+        return True
+
+    def after_apply(self, row: dict) -> None:
+        tranches = [t for key in self.affected_tranches
+                    if (t := register.find_tranche(self.state.db, *key)) is not None]
+        self.affected_tranches = []
+        if not tranches:
+            return
+        refs = ", ".join(register.tranche_ref(t) for t in tranches)
+        answer = QMessageBox.question(
+            self, "Recalculate tranche",
+            f"The PoS line belongs to tranche {refs}.\n\nRecalculate its quantity, CI, price and value from its "
+            "PoS lines?\nLinked tranches (Source / Destination) are not changed.",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+        if answer != QMessageBox.Yes:
+            return
+        for tranche in tranches:
+            transfer.recalculate_tranche(self.state.db, self.state.settings, tranche)
+
     def remove(self, rows: list[dict]) -> bool:
         """Lines in a tranche leave it through ``transfer.remove_from_tranche`` (volume back to the
         sources, links, tranche quantity and price); the rest is deleted as it is."""
@@ -125,40 +150,10 @@ class CertificatesTab(SheetTab):
         if not rows:
             QMessageBox.information(self, "Open certificate", "Select a PoS line first.")
             return
-        root = self.state.settings.get("certificate_archive")
-        if not root:
-            QMessageBox.information(self, "Open certificate",
-                                    "Set the folder with certificate documents in Settings first.")
-            return
-        number = to_text(rows[0].get(P.NUMBER)) or ""
         lines = self.pos_lines(rows[0])
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            found = archive.find_documents(root, lines)
-        except Exception as exc:
-            found, error = [], str(exc)
-        else:
-            error = None
-        finally:
-            QApplication.restoreOverrideCursor()
-        if error:
-            QMessageBox.information(self, "Open certificate", error)
-            return
-        if not found:
-            QMessageBox.information(self, "Open certificate", f"No document for PoS {number} found in {root}.")
-            return
-        path = found[0]
-        if len(found) > 1:
-            names = [str(p.relative_to(root)) if p.is_relative_to(root) else str(p) for p in found]
-            choice, ok = QInputDialog.getItem(self, "Open certificate",
-                                              f"{len(found)} documents found for PoS {number}:", names, 0, False)
-            if not ok:
-                return
-            path = found[names.index(choice)]
-        try:
-            open_path(path)
-        except Exception as exc:
-            QMessageBox.warning(self, "Open certificate", f"The file could not be opened:\n{path}\n{exc}")
+        root = self.state.settings.get("certificate_archive")
+        documents.open_document(self, "Open certificate", root, "Certificate documents (archive)",
+                                f"PoS {transfer.pos_label(rows[0])}", lambda: archive.find_documents(root, lines))
 
     def generate(self) -> None:
         rows = self.marked_rows()
@@ -251,6 +246,6 @@ class CertificatesTab(SheetTab):
     def open_output(self) -> None:
         folder = self.state.settings.get("output_dir")
         if folder and Path(folder).exists():
-            open_path(folder)
+            documents.open_path(folder)
         else:
             QMessageBox.information(self, "Output folder", "The output folder is not set or does not exist.")

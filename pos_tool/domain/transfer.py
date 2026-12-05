@@ -624,6 +624,18 @@ def _reprice(db: Database, contract: dict | None, tranche: dict, coefficient: fl
     return lines
 
 
+def recalculate_tranche(db: Database, settings: Settings, tranche: dict) -> tuple[float | None, float]:
+    """Quantity (HHV of its PoS lines), CI, price and value of a tranche after a PoS line was edited
+    by hand. Linked tranches (Source / Destination) are not changed. Returns (old, new) quantity."""
+    contract = register.find_contract(db, tranche.get(T.CONTRACT))
+    coefficient = settings.default("hhv_lhv_coefficient")
+    lines = register.pos_lines_of_tranche(db, tranche.get(T.CONTRACT), tranche.get(T.NUMBER))
+    old = to_float(tranche.get(T.QUANTITY))
+    tranche[T.QUANTITY] = round(sum(line_hhv(r, coefficient) for r in lines), 3)
+    _reprice(db, contract, tranche, coefficient, register.Pricing.from_settings(settings))
+    return old, tranche[T.QUANTITY]
+
+
 def remove_from_tranche(db: Database, settings: Settings, tranche: dict, lines: list[dict]) -> RemoveResult:
     """Take PoS lines out of a tranche. A PoS is never split:
 

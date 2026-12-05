@@ -968,3 +968,37 @@ def test_tolerance_in_mwh_and_percent(db):
         db, contract, month=datetime(2026, 12, 1), volume=400.0, ci=-90.0, pricing=register.Pricing(),
         decide=lambda *a: asked.append(a) or False, tolerance=register.Tolerance(0.001, 1.0))
     assert action == "inserted" and len(asked) == 1
+
+
+def test_find_invoices_and_contracts(tmp_path):
+    root = tmp_path / "archive"
+    (root / "2026" / "11").mkdir(parents=True)
+    (root / "2026" / "11" / "Invoice FV-2026-015.pdf").write_text("x")
+    (root / "2026" / "11" / "LV-TEST-001.pdf").write_text("x")
+    (root / "FV-2026-016.pdf").write_text("x")
+    tranche = {T.INVOICE: "FV 2026 015; FV-2026-016", T.DELIVERY_MONTH: datetime(2026, 11, 1)}
+    line = {P.NUMBER: "LV-TEST-001", P.DELIVERY_MONTH: datetime(2026, 11, 1)}
+    assert [p.name for p in archive.find_invoices(root, tranche, [line])] == \
+        ["FV-2026-016.pdf", "Invoice FV-2026-015.pdf"]                # each invoice number on its own
+    assert archive.find_invoices(root, {T.INVOICE: None}, [line]) == []
+
+    contracts = tmp_path / "contracts"
+    for year in ("2025", "Contracts 2026"):
+        (contracts / year).mkdir(parents=True)
+    (contracts / "2025" / "S-001 old draft.pdf").write_text("x")
+    (contracts / "Contracts 2026" / "S-001 signed.pdf").write_text("x")
+    (contracts / "Contracts 2026" / "KS 77-2026.pdf").write_text("x")
+    contract = {C.NUMBER: "S-001", C.CP_NUMBER: "KS 77/2026", C.START: datetime(2026, 1, 1, 6)}
+    assert [p.name for p in archive.find_contract_documents(contracts, contract)] == \
+        ["KS 77-2026.pdf", "S-001 signed.pdf"]
+    with pytest.raises(FileNotFoundError):
+        archive.find_contract_documents(tmp_path / "missing", contract)
+
+
+def test_recalculate_tranche_after_manual_edit(db, settings, incoming):
+    lines = incoming.lines
+    lines[0][P.HHV] = transfer.line_hhv(lines[0], 1.1) - 100
+    old, new = transfer.recalculate_tranche(db, settings, incoming.tranche)
+    assert old == pytest.approx(1000) and new == pytest.approx(900)
+    assert incoming.tranche[T.QUANTITY] == pytest.approx(900)
+    assert incoming.tranche[T.VALUE] == pytest.approx(round(900 * incoming.tranche[T.UNIT_PRICE], 2))

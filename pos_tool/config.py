@@ -20,7 +20,8 @@ DEFAULTS: dict = {
     "template_path": str(DEFAULT_TEMPLATE),
     "output_dir": "",
     "layout": None,                  # Settings > Save layout (window, panels, columns, filters)
-    "certificate_archive": "",       # folder with the PoS documents: <year>/<month>/ or <month>/
+    "certificate_archive": "",       # folder with the PoS documents and invoices: <year>/<month>/ or <month>/
+    "contract_archive": "",          # folder with the contracts: <year>/
     "backup_dir": "",
     "keep_backups": 20,
     "save_method": "auto",           # auto | xml | excel | sql | openpyxl

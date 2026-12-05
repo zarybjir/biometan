@@ -486,3 +486,27 @@ def test_contract_tranche_list_and_update_plan(window):
     win.tranches_tab.show_record = opened.append
     tab.tranche_list.table.cellDoubleClicked.emit(0, 0)
     assert opened and opened[0]["Contract number"] == "S-001"
+
+
+def test_edit_pos_line_recalculates_tranche_when_confirmed(window, monkeypatch):
+    win, db, _ = window
+    tab = win.certificates_tab
+    asked = []
+    answer = {"value": QMessageBox.No}
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: asked.append(a[2]) or answer["value"]))
+    row = next(r for r in tab.sheet.rows if r["PoS_Number"] == "LV-TEST-001" and r["Line"] == 1)
+    old = row["Quantity HHV"]
+    tab.open_editor(row, False)
+    tab.editor.set_value("Quantity HHV", str(old - 100))
+    tab.save_current()                                      # No: the tranche stays
+    tranche = lambda: next(t for t in Database(db).load().tranches.rows  # noqa: E731
+                           if t["Contract number"] == "B-001" and t["Tranche number"] == 1)
+    assert asked and "B-001#1" in asked[0] and tranche()["Quantity HHV [MWh]"] == 1000
+    answer["value"] = QMessageBox.Yes
+    tab.editor.set_value("Quantity HHV", str(old - 50))
+    tab.save_current()
+    assert tranche()["Quantity HHV [MWh]"] == 950
+    asked.clear()
+    tab.editor.set_value("Feedstock", "Other")              # nothing that matters for the tranche
+    tab.save_current()
+    assert not asked
