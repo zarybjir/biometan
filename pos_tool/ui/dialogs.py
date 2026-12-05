@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QDoubleValidator
+from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
     QPlainTextEdit, QScrollArea, QVBoxLayout, QWidget,
@@ -14,7 +14,7 @@ from .. import diagnostics
 from ..domain.missing import CHOICE, NUMBER, Question
 from ..schema import T
 from ..util import fmt_number, to_int, to_text
-from .widgets import button
+from .widgets import NUMBER_INPUT, button
 
 
 class MissingInfoDialog(QDialog):
@@ -48,9 +48,7 @@ class MissingInfoDialog(QDialog):
             else:
                 widget = QLineEdit(q.default)
                 if q.kind == NUMBER:
-                    validator = QDoubleValidator()
-                    validator.setNotation(QDoubleValidator.StandardNotation)
-                    widget.setValidator(validator)
+                    widget.setValidator(QRegularExpressionValidator(NUMBER_INPUT, widget))
                     widget.setPlaceholderText("number")
                 widget.textChanged.connect(self._update)
             self.inputs[q.key] = widget

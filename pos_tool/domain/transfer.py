@@ -17,7 +17,7 @@ from datetime import datetime
 from ..config import Settings
 from ..schema import C, P, T
 from ..store import Database
-from ..util import is_blank, join_refs, month_start, norm_key, split_refs, to_float, to_int, to_text
+from ..util import fmt_number, is_blank, join_refs, month_start, norm_key, split_refs, to_float, to_int, to_text
 from . import register
 from . import missing
 from .counterparties import CounterpartyList, Party
@@ -298,7 +298,7 @@ def _check_request(db: Database, settings: Settings, selections: list[Selection]
             sel.hhv = remaining        # the volume field shows 3 decimals; take the exact rest
         if sel.hhv > remaining + 1e-9:
             raise TransferError(
-                f"{line_ref(sel.line)}: requested {sel.hhv:.3f} MWh, available {remaining:.3f} MWh.")
+                f"{line_ref(sel.line)}: requested {fmt_number(sel.hhv)} MWh, available {fmt_number(remaining)} MWh.")
     return target, selections, warnings
 
 
@@ -399,7 +399,8 @@ def _issue(db: Database, settings: Settings, sides: _Sides, source_tranche: dict
         register.add_to_tranche(target, tranche, round(total, 3), ci, register.Pricing.from_settings(settings))
     else:
         tranche, action = register.insert_real_tranche(
-            db, target, pricing=register.Pricing.from_settings(settings), month=month, volume=round(total, 3), ci=ci, delivery_date=issue_date,
+            db, target, pricing=register.Pricing.from_settings(settings), month=month, volume=round(total, 3),
+            ci=ci, delivery_date=issue_date,
             decide=decide, tolerance=settings.get("volume_tolerance", 0.001),
             entity_name=first.get(P.SUPPLIER) or None, counterparty_name=first.get(P.RECIPIENT) or None)
     register.link_tranches(source_tranche, tranche)
@@ -710,8 +711,8 @@ def set_line_quantities(db: Database, settings: Settings, tranche: dict,
     for source, more in per_source.values():
         free = index.remaining(source)
         if more > free + ROUNDING:
-            raise TransferError(f"{line_ref(source)}: {more:.3f} MWh more requested, "
-                                f"{free:.3f} MWh free in the source line.")
+            raise TransferError(f"{line_ref(source)}: {fmt_number(more)} MWh more requested, "
+                                f"{fmt_number(free)} MWh free in the source line.")
     delta, returned = 0.0, []
     for line, old, new in planned:
         coefficient = to_float(line.get(P.COEFFICIENT)) or coefficient_default

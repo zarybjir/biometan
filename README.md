@@ -39,8 +39,11 @@ celé: s chybným vzorem čísla PoS se neuloží nic.
 
 ## Pravidla
 
+- **Čísla** se v celé aplikaci zobrazují s mezerou mezi tisíci a desetinnou čárkou (`1 234,567`).
+  Při zadávání lze použít čárku i tečku.
+
 - **Cena tranše**: `Price_Base + slider`, slider = `(CI_Base − CI) × Price_Step`; vážené CI se pro cenu
-  zaokrouhlí na 1 desetinné místo, slider na 1 a cena na 2 (nastavitelné v Settings → Prices and volumes);, hodnota `Value = Unit price × Quantity`
+  zaokrouhlí na 1 desetinné místo, slider na 1 a cena na 2 (nastavitelné v Settings → Prices and volumes). Hodnota `Value = Unit price × Quantity`
   (v Excelu zůstává vzorec).
 - **Předběžné tranše** (`Preliminary = yes`) se číslují za poslední skutečnou tranší smlouvy.
   Úprava plánu u smlouvy mění existující předběžné tranše na místě (zůstane `Id`, číslo faktury atd.);

@@ -448,7 +448,8 @@ class ExportTab(QWidget):
             price = register.unit_price(contract, ci, register.Pricing.from_settings(self.state.settings))
             volume = sum(s.hhv for s in selected)
             if price is not None:
-                text += f"\nCI {ci:.2f} -> {price:.2f} EUR/MWh, {fmt_number(price * volume, 2)} EUR"
+                text += (f"\nCI {fmt_number(ci, 2)} -> {fmt_number(price, 2)} EUR/MWh, "
+                         f"{fmt_number(price * volume, 2)} EUR")
             if register.ci_out_of_range(contract, ci):
                 text += "\nCI is outside the contract range."
         self.target_info.setText(text)
@@ -529,8 +530,9 @@ class ExportTab(QWidget):
         done = time.perf_counter()
         db = self.state.db
         method = f", {db.save_method}" if db is not None and db.save_method else ""
-        lines += ["", f"Time: preparation {prepared - started:.1f} s (includes your answers), "
-                      f"saving {saved - prepared:.1f} s{method}, certificates {done - saved:.1f} s"]
+        lines += ["", f"Time: preparation {fmt_number(prepared - started, 1)} s (includes your answers), "
+                      f"saving {fmt_number(saved - prepared, 1)} s{method}, "
+                      f"certificates {fmt_number(done - saved, 1)} s"]
         if pdf_jobs:
             lines.append(f"PDF ({len(pdf_jobs)}) is being created in the background; "
                          "the status bar shows when it is ready.")

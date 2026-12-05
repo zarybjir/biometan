@@ -19,7 +19,7 @@ from lxml import etree
 from .config import Settings
 from .ooxml import REL_NS, full_calc_on_load, q, rels_path, resolve, set_value, sheet_parts, split_ref, to_xml, write_zip
 from .schema import P
-from .util import fmt_date, is_blank, norm_key, to_float, to_int, to_text, yes_no
+from .util import fmt_date, fmt_number, is_blank, norm_key, to_float, to_int, to_text, yes_no
 
 SHEET_NAME = "PoS form"
 MAX_LINES = 15
@@ -94,7 +94,7 @@ def build_certificate_data(lines: list[dict], settings: Settings) -> Certificate
     sn_sum = sum(sn_known)
     normalise = bool(sn_known) and abs(sn_sum - 1.0) > 1e-4
     if normalise:
-        data.warnings.append(f"Sn of the lines sums to {sn_sum:.4f}; shares were normalised to 1.")
+        data.warnings.append(f"Sn of the lines sums to {fmt_number(sn_sum, 4)}; shares were normalised to 1.")
 
     for i, row in enumerate(lines):
         r = LINE_ROW0 + 2 * i
@@ -164,7 +164,8 @@ def build_certificate_data(lines: list[dict], settings: Settings) -> Certificate
         total += compression if use_compression else 0.0
         if abs(total - expected) > 0.05:
             data.warnings.append(
-                f"GHG values on the form give {total:.2f} gCO2eq/MJ, database CI is {expected:.2f}.")
+                f"GHG values on the form give {fmt_number(total, 2)} gCO2eq/MJ, "
+                f"database CI is {fmt_number(expected, 2)}.")
     return data
 
 

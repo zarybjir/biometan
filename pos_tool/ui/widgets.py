@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Callable
 
-from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtCore import QDate, QLocale, QRegularExpression, Qt, Signal
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDateEdit, QFormLayout, QFrame, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea, QSplitter, QTableView, QVBoxLayout, QWidget,
@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 from .. import schema
 from ..domain.missing import Cancelled
 from ..sheet import Sheet, coerce
-from ..util import is_blank, norm_key
+from ..util import fmt_number, is_blank, norm_key
 from .column_filter import ColumnFilterRow, install_check_area as _install_area
 from .models import FilterProxy, SheetModel, display
 from .state import AppState
@@ -81,9 +81,14 @@ def editor_text(kind: str, value) -> str:
     if is_blank(value):
         return ""
     if kind == schema.NUMBER and isinstance(value, float):
-        return f"{value:.10g}"
+        return fmt_number(value, 10, trim=True)
     return display(kind, value)
 
+
+# numbers are shown with a space between thousands and a decimal comma (util.fmt_number);
+# typed numbers may use a comma or a dot (util.to_float)
+NUMBER_LOCALE = QLocale(QLocale.English, QLocale.Sweden)     # English texts, "1 234,5" (spin boxes)
+NUMBER_INPUT = QRegularExpression(r"^-?[\d \u00a0]*([.,]\d*)?$")
 
 PLACEHOLDERS = {
     schema.DATE: "dd.mm.yyyy",

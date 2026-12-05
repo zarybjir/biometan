@@ -18,7 +18,7 @@ from typing import Callable
 from . import __version__, certificate, schema
 from .config import Settings
 from .store import Database
-from .util import norm_key, to_text
+from .util import fmt_number, norm_key, to_text
 
 
 def _versions() -> list[str]:
@@ -80,13 +80,13 @@ def run(settings: Settings, progress: Callable[[str], None] | None = None) -> st
     if not source.is_file():
         log(f"Database not found: {source}")
         return "\n".join(lines)
-    log(f"Database: {source.suffix}, {source.stat().st_size / 1e6:.1f} MB, "
+    log(f"Database: {source.suffix}, {fmt_number(source.stat().st_size / 1e6, 1)} MB, "
         f"{'OneDrive' if 'onedrive' in str(source).lower() else 'local/network'} folder")
     log(f"Excel lock file present (open in Excel): {Database(source).excel_has_it_open()}")
 
     started = time.perf_counter()
     original = Database(source).load()
-    log(f"Read: {time.perf_counter() - started:.2f} s; contracts {len(original.contracts.rows)}, "
+    log(f"Read: {fmt_number(time.perf_counter() - started, 2)} s; contracts {len(original.contracts.rows)}, "
         f"tranches {len(original.tranches.rows)}, PoS lines {len(original.pos.rows)}")
     for name, sheet in original.sheets.items():
         log(f"  {name}: sheet '{sheet.file_name}', header row {sheet.header_row}, {len(sheet.headers)} columns, "
@@ -96,7 +96,7 @@ def run(settings: Settings, progress: Callable[[str], None] | None = None) -> st
     try:
         started = time.perf_counter()
         shutil.copy2(source, folder / "copy_time_test")
-        log(f"Copy of the database (like a backup): {time.perf_counter() - started:.2f} s")
+        log(f"Copy of the database (like a backup): {fmt_number(time.perf_counter() - started, 2)} s")
 
         methods = ["sql", "excel"] if sys.platform.startswith("win") else []
         if source.suffix.lower() != ".xlsb":
@@ -110,7 +110,7 @@ def run(settings: Settings, progress: Callable[[str], None] | None = None) -> st
                 started = time.perf_counter()
                 db.save(method=method)
                 elapsed = time.perf_counter() - started
-                log(f"Save '{method}': OK in {elapsed:.2f} s ({what}); {_check(copy, db)}")
+                log(f"Save '{method}': OK in {fmt_number(elapsed, 2)} s ({what}); {_check(copy, db)}")
             except Exception as exc:
                 log(f"Save '{method}': FAILED - {_short(exc)}")
                 if method == "sql":
@@ -138,7 +138,8 @@ def run(settings: Settings, progress: Callable[[str], None] | None = None) -> st
             try:
                 started = time.perf_counter()
                 path, warnings = certificate.generate(pos_lines, test_settings, out)
-                log(f"Certificate (xlsx): OK in {time.perf_counter() - started:.2f} s, {len(warnings)} note(s)")
+                log(f"Certificate (xlsx): OK in {fmt_number(time.perf_counter() - started, 2)} s, "
+                    f"{len(warnings)} note(s)")
                 mode = settings.get("pdf_export", "none")
                 if not mode or mode == "none":
                     log("PDF: switched off in Settings")
@@ -147,7 +148,7 @@ def run(settings: Settings, progress: Callable[[str], None] | None = None) -> st
                         started = time.perf_counter()
                         try:
                             certificate.export_pdf(path, mode)
-                            log(f"PDF ({mode}, {attempt}): OK in {time.perf_counter() - started:.2f} s")
+                            log(f"PDF ({mode}, {attempt}): OK in {fmt_number(time.perf_counter() - started, 2)} s")
                         except Exception as exc:
                             log(f"PDF ({mode}, {attempt}): FAILED - {_short(exc)}")
                             break

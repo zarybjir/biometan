@@ -9,7 +9,7 @@ from PySide6.QtGui import QFont
 
 from .. import schema
 from ..sheet import Sheet
-from ..util import fmt_date, fmt_month, is_blank, to_float
+from ..util import fmt_date, fmt_month, fmt_number, is_blank, to_float
 from .column_filter import matches
 
 SORT_ROLE = Qt.UserRole + 1
@@ -27,7 +27,7 @@ def display(kind: str, value) -> str:
     if kind == schema.NUMBER:
         number = to_float(value)
         if number is not None:
-            return f"{number:,.4f}".replace(",", " ").rstrip("0").rstrip(".")
+            return fmt_number(number, 4, trim=True)
     return str(value)
 
 
@@ -262,7 +262,7 @@ class FrameModel(QAbstractTableModel):
             if value is None or (isinstance(value, float) and math.isnan(value)) or str(value) == "NaT":
                 return ""
             if isinstance(value, float):
-                return f"{value:,.{self.formats.get(column, 2)}f}".replace(",", " ")
+                return fmt_number(value, self.formats.get(column, 2))
             return str(value)
         if role == Qt.TextAlignmentRole and isinstance(value, (int, float)) and not isinstance(value, bool):
             return int(Qt.AlignRight | Qt.AlignVCenter)

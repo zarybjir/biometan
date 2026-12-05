@@ -3,13 +3,14 @@ from __future__ import annotations
 
 from concurrent.futures import wait
 
-from PySide6.QtCore import QEventLoop, Qt, QTimer, Signal
+from PySide6.QtCore import QEventLoop, QLocale, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QApplication, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QStackedWidget, QTabBar, QVBoxLayout, QWidget,
 )
 
 from .. import __version__, excel_thread
+from ..util import fmt_number
 from .layout import apply as apply_layout
 from .state import AppState
 from .tab_export import ExportTab
@@ -20,6 +21,7 @@ from .tab_certificates import CertificatesTab
 from .tab_contracts import ContractsTab
 from .tab_tranches import TranchesTab
 from .theme import apply_theme
+from .widgets import NUMBER_LOCALE
 
 
 class NavTabs(QWidget):
@@ -84,6 +86,7 @@ class NavTabs(QWidget):
 class MainWindow(QMainWindow):
     def __init__(self, state: AppState):
         super().__init__()
+        QLocale.setDefault(NUMBER_LOCALE)       # spin boxes: decimal comma, like util.fmt_number
         self.state = state
         self.started_in: float | None = None    # set by __main__ once the window is shown
         self.excel_state = ""                   # hidden Excel started in the background
@@ -205,9 +208,9 @@ class MainWindow(QMainWindow):
             return
         db = self.state.db
         text = (f"{db.path}  |  contracts {len(db.contracts.rows)}, tranches {len(db.tranches.rows)}, "
-                f"PoS lines {len(db.pos.rows)}  |  loaded in {db.load_seconds:.1f} s")
+                f"PoS lines {len(db.pos.rows)}  |  loaded in {fmt_number(db.load_seconds, 1)} s")
         if db.save_seconds:
-            text += f", last save {db.save_seconds:.1f} s ({db.save_method})"
+            text += f", last save {fmt_number(db.save_seconds, 1)} s ({db.save_method})"
         if db.save_note:
             text += f"  |  fallback used: {db.save_note[:200]}"
         if self.state.settings.load_error:
@@ -217,7 +220,7 @@ class MainWindow(QMainWindow):
         if self.state.parties_error:
             text += f"  |  counterparty list: {self.state.parties_error}"
         if self.started_in:
-            text += f"  |  app started in {self.started_in:.1f} s"
+            text += f"  |  app started in {fmt_number(self.started_in, 1)} s"
         if self.excel_state:
             text += f"  |  {self.excel_state}"
         self.status.setText(text)

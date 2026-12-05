@@ -146,6 +146,9 @@ Zadání a popis karet: `README.md`.
   pyxlsb, calamine) a zapisovače ve `store` (cyklus/rychlý start). Atributy zakládat v `__init__`.
 - Úpravy dat z UI přes `widgets.attempt` (chyba → `state.discard()` + hláška); dotaz na náhradu
   předběžné tranše `dialogs.replace_decision`.
+- Čísla v UI jen přes `util.fmt_number` (mezery mezi tisíci, desetinná čárka, `trim` bez koncových nul),
+  žádné `f"{x:.2f}"`. Spin boxy: `widgets.NUMBER_LOCALE` (en_SE, nastaví `MainWindow`); textová pole
+  s číslem `widgets.NUMBER_INPUT`; zadání s čárkou i tečkou převádí `util.to_float`.
 - Texty v aplikaci jsou anglicky (stejně jako názvy karet a sloupců) a v neutrálním tónu.
 - Vzhled: čistý plochý styl, jedna akcentová barva, světlý/tmavý režim. Barvy a QSS jen v
   `ui/theme.py`, ikonky v `ui/icons/`. Tabulky přes `style_table()`, tlačítka přes `widgets.button()`

@@ -26,6 +26,9 @@ class TranchesTab(SheetTab):
         for tranche in rows:
             register.unlink_tranche(self.state.db, tranche)
 
+    def pricing(self) -> register.Pricing:
+        return register.Pricing.from_settings(self.state.settings)
+
     def custom_fields(self) -> dict:
         return {T.POSITION: lambda: choice_field([schema.BUY, schema.SELL]),
                 T.SOURCE: lambda: RefsField("Source tranches", self.tranche_choices),
@@ -287,14 +290,14 @@ class TranchesTab(SheetTab):
         if contract is None:
             QMessageBox.warning(self, "Recalculate price", "Contract not found.")
             return
-        price = register.unit_price(contract, values.get(T.CI), register.Pricing.from_settings(self.state.settings))
+        price = register.unit_price(contract, values.get(T.CI), self.pricing())
         self.editor.set_value(T.UNIT_PRICE, price)
         self.editor.set_value(T.VALUE, tranche_value({T.QUANTITY: values.get(T.QUANTITY), T.UNIT_PRICE: price}))
 
     def before_save(self, row: dict, values: dict) -> bool:
         if values.get(T.UNIT_PRICE) is None:
             contract = register.find_contract(self.state.db, values.get(T.CONTRACT))
-            values[T.UNIT_PRICE] = register.unit_price(contract, values.get(T.CI), register.Pricing.from_settings(self.state.settings))
+            values[T.UNIT_PRICE] = register.unit_price(contract, values.get(T.CI), self.pricing())
         if register.find_contract(self.state.db, values.get(T.CONTRACT)) is None:
             answer = QMessageBox.question(self, "Save", f"Contract '{values.get(T.CONTRACT)}' is not in Contracts. "
                                                         "Save anyway?")

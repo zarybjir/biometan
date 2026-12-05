@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 from .. import schema
 from ..domain import register
 from ..schema import C, T
-from ..util import add_months, norm_key, to_float
+from ..util import add_months, fmt_number, norm_key, to_float
 from .ref_picker import choice_field
 from .theme import style_table
 from .widgets import SheetTab, button, month_edit, qdate_to_datetime
@@ -70,7 +70,7 @@ class PlanPanel(QGroupBox):
         vol.setRange(0, 1e9)
         vol.setDecimals(3)
         vol.setValue(volume or 0.0)
-        ci_box = QLineEdit("" if ci is None else f"{ci:.2f}")
+        ci_box = QLineEdit(fmt_number(ci, 2))
         ci_box.setFrame(False)
         ci_box.setPlaceholderText("none")
         ci_box.setValidator(QRegularExpressionValidator(QRegularExpression(r"^-?\d{0,4}([.,]\d{0,2})?$"), ci_box))
@@ -161,8 +161,9 @@ class ContractsTab(SheetTab):
                                            register.Pricing.from_settings(self.state.settings))
         else:
             # keep prices of preliminary tranches in line with the contract
+            pricing = register.Pricing.from_settings(self.state.settings)
             for t in register.tranches_of(self.state.db, row.get(C.NUMBER), preliminary=True):
-                t[T.UNIT_PRICE] = register.unit_price(row, t.get(T.CI), register.Pricing.from_settings(self.state.settings))
+                t[T.UNIT_PRICE] = register.unit_price(row, t.get(T.CI), pricing)
                 register.update_tranche_value(t)
 
     def after_delete(self, rows: list[dict]) -> None:

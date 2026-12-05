@@ -66,7 +66,7 @@ def test_export_transfer(window):
     saved = Database(db).load()
     assert [r["PoS_Number"] for r in saved.pos.rows].count("CZ20261201") == 2
     assert (tmp_path / "out" / "CZ20261201.xlsx").exists()
-    assert tab.tree.topLevelItem(0).text(5) == "0.000"
+    assert tab.tree.topLevelItem(0).text(5) == "0,000"
     assert ASKED == [["Supplier_Address", "Certificate_Number", "Recipient_Address"]]
     issued = [r for r in saved.pos.rows if r["PoS_Number"] == "CZ20261201"]
     assert all(r["Supplier_Address"] == "Answered address" for r in issued)
@@ -306,8 +306,11 @@ def test_editor_keeps_exact_values_of_untouched_fields(tmp_path):
     editor.fields[P.FEEDSTOCK].setText("Straw")
     values, errors = editor.values()
     assert not errors and values[P.LHV] == 727.2727272727273 and values[P.FEEDSTOCK] == "Straw"
-    editor.fields[P.LHV].setText("727.5")
+    assert editor.fields[P.LHV].text() == "727,2727272727"            # decimal comma
+    editor.fields[P.LHV].setText("727.5")                                # a dot is accepted too
     assert editor.values()[0][P.LHV] == 727.5
+    editor.fields[P.LHV].setText("1 727,5")
+    assert editor.values()[0][P.LHV] == 1727.5
 
 
 def test_frame_model_blank_values():
@@ -315,7 +318,7 @@ def test_frame_model_blank_values():
     from pos_tool.ui.models import FrameModel
     model = FrameModel(pd.DataFrame({"a": [float("nan"), 1.5], "b": [pd.NaT, "x"]}))
     assert model.data(model.index(0, 0)) == "" and model.data(model.index(0, 1)) == ""
-    assert model.data(model.index(1, 0)) == "1.50"
+    assert model.data(model.index(1, 0)) == "1,50"
 
 
 def test_delete_issued_pos_and_tranche_keeps_links_consistent(window, monkeypatch):

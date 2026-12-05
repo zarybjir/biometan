@@ -122,11 +122,18 @@ def fmt_month(value) -> str:
     return moment.strftime("%m/%Y") if moment else ""
 
 
-def fmt_number(value, decimals: int = 3) -> str:
+def fmt_number(value, decimals: int = 3, trim: bool = False) -> str:
+    """Number as shown everywhere in the app: space between thousands, decimal comma
+    (1 234,567). ``trim`` drops trailing zeros of the decimals."""
     number = to_float(value)
     if number is None:
         return ""
-    return f"{number:,.{decimals}f}".replace(",", " ")
+    text = f"{number:,.{decimals}f}"
+    if trim and "." in text:
+        text = text.rstrip("0").rstrip(".")
+    if text.startswith("-") and not text.strip("-0.,"):
+        text = text[1:]                      # no "-0,00"
+    return text.replace(",", " ").replace(".", ",")
 
 
 _SPACES = re.compile(r"\s+")

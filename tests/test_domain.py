@@ -76,6 +76,12 @@ def test_unit_price_matches_register_example():
     assert register.unit_price(contract, -88.3, exact) == pytest.approx(131.56)
 
 
+def test_numbers_have_decimal_comma_and_spaces():
+    from pos_tool.util import fmt_number
+    assert fmt_number(1234567.891) == "1 234 567,891" and fmt_number(-0.0001, 2) == "0,00"
+    assert fmt_number(1000.0, 4, trim=True) == "1 000" and fmt_number(-88.3, 2) == "-88,30"
+
+
 def test_unit_price_rounds_ci_and_slider():
     contract = {"Price_Base": 139.75, "Price_Step": 0.7, "CI_Base": -100.0}
     # CI -88.26 -> -88.3; slider (-100 + 88.3) x 0.7 = -8.19 -> -8.2; price 131.55
