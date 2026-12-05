@@ -79,7 +79,7 @@ def test_contract_plan(window):
     tab.add_new()
     for name, value in {"Contract_Number": "S-002", "Entity": "CEECZ", "Counterparty": "Buyer",
                         "Entity_Position": "Sell", "CI_Base": "-100", "Price_Base": "145", "Price_Step": "0.5"}.items():
-        tab.editor.fields[name].setText(value)
+        tab.editor.set_value(name, value)
     tab.plan.add_row(datetime(2027, 1, 1), 100, -95)
     tab.save_current()
     rows = [t for t in Database(db).load().tranches.rows if t["Contract number"] == "S-002"]
@@ -370,3 +370,23 @@ def test_settings_validate_first_and_keep_all_entities(window, monkeypatch):
     tab.entity_fields[0][2].setText("E0{seq}")
     assert tab.save()
     assert len(settings["entities"]) == 5 and settings["output_dir"] == "changed"
+
+
+def test_tranche_fields_are_choices(window):
+    from PySide6.QtWidgets import QComboBox
+    from pos_tool.ui.ref_picker import RefPicker, RefsField
+    win, db, _ = window
+    tab = win.tranches_tab
+    row = tab.sheet.rows[0]
+    tab.open_editor(row, False)
+    assert isinstance(tab.editor.fields["Position"], QComboBox)
+    field = tab.editor.fields["Source"]
+    assert isinstance(field, RefsField)
+    choices = tab.tranche_choices()
+    assert all(ref != "B-001#1" for ref, _ in choices) and any(ref.startswith("S-001#") for ref, _ in choices)
+    picker = RefPicker("Source tranches", choices, ["X#9"], tab)
+    picker.search.setText("s-001 preliminary")
+    shown = [picker.list.item(i) for i in range(picker.list.count()) if not picker.list.item(i).isHidden()]
+    assert shown and all("S-001" in item.text() for item in shown)
+    shown[0].setCheckState(Qt.Checked)
+    assert picker.selected()[0] == "X#9" and len(picker.selected()) == 2

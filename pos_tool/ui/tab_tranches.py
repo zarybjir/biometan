@@ -9,9 +9,10 @@ from PySide6.QtWidgets import (
 
 from .. import schema
 from ..domain import register, transfer
-from ..schema import P, T
+from ..schema import C, P, T
 from ..sheet import tranche_value
-from ..util import fmt_number, norm_key, to_int, to_text
+from ..util import fmt_month, fmt_number, norm_key, to_int, to_text
+from .ref_picker import RefsField, choice_field
 from .theme import style_table
 from .widgets import SheetTab, attempt, button
 
@@ -24,6 +25,30 @@ class TranchesTab(SheetTab):
     def after_delete(self, rows: list[dict]) -> None:
         for tranche in rows:
             register.unlink_tranche(self.state.db, tranche)
+
+    def custom_fields(self) -> dict:
+        return {T.POSITION: lambda: choice_field([schema.BUY, schema.SELL]),
+                T.SOURCE: lambda: RefsField("Source tranches", self.tranche_choices),
+                T.DESTINATION: lambda: RefsField("Destination tranches", self.tranche_choices)}
+
+    def tranche_choices(self) -> list[tuple[str, str]]:
+        """All tranches except the open one: reference and a text to search in."""
+        db = self.state.db
+        if db is None:
+            return []
+        out = []
+        for row in sorted(db.tranches.rows, key=lambda r: (norm_key(r.get(T.CONTRACT)), to_int(r.get(T.NUMBER)) or 0)):
+            if row is self.current:
+                continue
+            ref = register.tranche_ref(row)
+            parts = [ref, to_text(row.get(T.POSITION)), to_text(row.get(T.SUPPLIER)),
+                     fmt_month(register.tranche_month(row)), f"{fmt_number(row.get(T.QUANTITY))} MWh",
+                     "preliminary" if register.is_preliminary(row) else ""]
+            contract = register.find_contract(db, row.get(T.CONTRACT))
+            if contract is not None:
+                parts.insert(2, to_text(contract.get(C.COUNTERPARTY)))
+            out.append((ref, "  ·  ".join(dict.fromkeys(p for p in parts if p))))
+        return out
 
     def __init__(self, state, parent=None):
         super().__init__(state, parent)
@@ -273,6 +298,12 @@ class TranchesTab(SheetTab):
                         return False
                     if answer == QMessageBox.Yes:
                         register.rename_tranche(self.state.db, old_c, old_n, new_c, new_n)
+        # the tranches added to / taken out of Source and Destination get the reverse link
+        ref = register.tranche_ref(values)
+        for column in (T.SOURCE, T.DESTINATION):
+            if column in values:
+                old = None if self.is_new else row.get(column)
+                register.sync_links(self.state.db, ref, column, old, values.get(column))
         return True
 
     def after_apply(self, row: dict) -> None:

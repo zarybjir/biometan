@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Callable
 
 from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtWidgets import (
@@ -139,11 +140,13 @@ class FilterBar(QWidget):
 
 
 class RecordEditor(QWidget):
-    """Form with one field per column of a sheet."""
+    """Form with one field per column of a sheet. ``custom`` gives other widgets for some columns:
+    a QComboBox or a widget with text()/setText()."""
 
-    def __init__(self, sheet: Sheet, parent=None):
+    def __init__(self, sheet: Sheet, custom: dict[str, Callable[[], QWidget]] | None = None, parent=None):
         super().__init__(parent)
         self.sheet = sheet
+        self.custom = custom or {}
         self.fields: dict[str, QWidget] = {}
         self.loaded: dict[str, tuple[str, object]] = {}    # field -> (text, value) when the row was loaded
         outer = QVBoxLayout(self)
@@ -170,7 +173,9 @@ class RecordEditor(QWidget):
         self.fields.clear()
         for name in sheet.editable_headers():
             kind = sheet.type_of(name)
-            if kind == schema.BOOL_TEXT:
+            if name in self.custom:
+                widget = self.custom[name]()
+            elif kind == schema.BOOL_TEXT:
                 widget = QComboBox()
                 widget.setEditable(True)
                 widget.addItems(["", schema.YES, schema.NO])
@@ -222,6 +227,8 @@ class RecordEditor(QWidget):
             return
         text = editor_text(self.sheet.type_of(name), value)
         if isinstance(widget, QComboBox):
+            if not widget.isEditable() and widget.findText(text) < 0:
+                widget.addItem(text)            # a value from the file outside the choices
             widget.setCurrentText(text)
         else:
             widget.setText(text)
@@ -352,7 +359,7 @@ class SheetTab(QWidget):
         self.filter_bar.set_columns(self.model.columns, self.model.offset)
         if sheet is not None:
             if self.editor is None:
-                self.editor = RecordEditor(sheet)
+                self.editor = RecordEditor(sheet, self.custom_fields())
                 self.editor_host.addWidget(self.editor)
             elif self.editor.sheet is not sheet:
                 self.editor.build(sheet)
@@ -465,6 +472,10 @@ class SheetTab(QWidget):
         else:
             errors.append(f"Fill in {', '.join(k.strip() for k in keys)}.")
         return errors
+
+    def custom_fields(self) -> dict[str, Callable[[], QWidget]]:
+        """Hook: column -> factory of its editor widget (choices instead of free text)."""
+        return {}
 
     def before_save(self, row: dict, values: dict) -> bool:
         """Hook: adjust values or other sheets before saving. Return False to cancel."""

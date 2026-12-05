@@ -14,6 +14,7 @@ from .. import schema
 from ..domain import register
 from ..schema import C, T
 from ..util import add_months, norm_key, to_float
+from .ref_picker import choice_field
 from .theme import style_table
 from .widgets import SheetTab, button, month_edit, qdate_to_datetime
 
@@ -113,6 +114,9 @@ class PlanPanel(QGroupBox):
 
 class ContractsTab(SheetTab):
     sheet_name = schema.CONTRACTS
+
+    def custom_fields(self) -> dict:
+        return {C.POSITION: lambda: choice_field([schema.BUY, schema.SELL])}
 
     def __init__(self, state, parent=None):
         super().__init__(state, parent)

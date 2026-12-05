@@ -105,6 +105,10 @@ Zadání a popis karet: `README.md`.
 - Tranši identifikuje dvojice smlouva + `Tranche number` (pořadí pod smlouvou); řádek PoS do ní patří
   přes `Contract_Number` + `Tranche number`. Při změně čísla smlouvy/tranše se řádky PoS a odkazy
   Source/Destination přesouvají (`register.rename_tranche`, `rename_contract_pos`).
+- Výběrová pole v editoru: `SheetTab.custom_fields` → `ui/ref_picker.py` (`choice_field` pro Buy/Sell,
+  `RefsField` + `RefPicker` pro Source/Destination). Ruční změna Source/Destination → `register.sync_links`
+  (opačný odkaz u druhé tranše). `create_tranches_from_pos` propojí tranše přes `TransferIndex.sources`
+  (i starší `Previous PoS` jen s číslem PoS) a `followers`.
 - Odebrání řádků z tranše: `transfer.remove_from_tranche` (vrací objem zdrojům, `register.remove_link`).
   Mazání řádků v Certificates jde přes ni (`CertificatesTab.remove`); smazaná tranše → `register.unlink_tranche`.
   PoS se nerozděluje: část řádků víceřádkového PoS se jen vynuluje (množství 0, `Sn` a CI beze změny);

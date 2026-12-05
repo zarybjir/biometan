@@ -123,6 +123,20 @@ def unlink_tranche(db: Database, tranche: dict) -> None:
                 remove_link(row, column, tranche_ref(tranche))
 
 
+def sync_links(db: Database, ref: str, column: str, old, new) -> None:
+    """Source or Destination of tranche ``ref`` changed by hand: the tranches added get the reverse
+    link (Destination resp. Source), the tranches taken out lose it."""
+    reverse = T.DESTINATION if column == T.SOURCE else T.SOURCE
+    old_refs, new_refs = split_refs(old), split_refs(new)
+    old_keys, new_keys = {norm_key(r) for r in old_refs}, {norm_key(r) for r in new_refs}
+    for other in new_refs:
+        if norm_key(other) not in old_keys and (tranche := find_tranche(db, *parse_tranche_ref(other))):
+            add_link(tranche, reverse, ref)
+    for other in old_refs:
+        if norm_key(other) not in new_keys and (tranche := find_tranche(db, *parse_tranche_ref(other))):
+            remove_link(tranche, reverse, ref)
+
+
 def link_tranches(source: dict, destination: dict) -> None:
     """Source tranche (purchase) -> destination tranche (sale) in the Source/Destination columns."""
     add_link(destination, T.SOURCE, tranche_ref(source))

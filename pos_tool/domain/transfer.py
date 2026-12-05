@@ -58,17 +58,30 @@ class TransferIndex:
         self.default_coefficient = default_coefficient
         self.used: dict[str, float] = {}
         self.by_ref: dict[str, dict] = {}            # norm_key(<PoS>#<line>) -> line
+        self.by_number = by_pos_number(db.pos.rows)  # older Previous PoS: the PoS number only
+        self.next_lines: dict[str, list[dict]] = {}  # norm_key(ref in Previous PoS) -> lines with it
         for row in db.pos.rows:
             self.by_ref[norm_key(line_ref(row))] = row
             for ref in split_refs(row.get(P.PREVIOUS)):
+                key = norm_key(ref)
+                self.next_lines.setdefault(key, []).append(row)
                 if "#" in ref:
-                    key = norm_key(ref)
                     self.used[key] = self.used.get(key, 0.0) + line_hhv(row, default_coefficient)
 
     def sources(self, line: dict) -> list[dict]:
-        """Incoming lines an outgoing line came from (Previous PoS)."""
-        found = (self.by_ref.get(norm_key(ref)) for ref in split_refs(line.get(P.PREVIOUS)))
-        return [row for row in found if row is not None]
+        """Incoming lines an outgoing line came from (Previous PoS: <PoS>#<line>, or a PoS number)."""
+        out: list[dict] = []
+        for ref in split_refs(line.get(P.PREVIOUS)):
+            key = norm_key(ref)
+            found = [self.by_ref[key]] if key in self.by_ref else ([] if "#" in ref else self.by_number.get(key, []))
+            out += [row for row in found if row is not line and all(row is not o for o in out)]
+        return out
+
+    def followers(self, line: dict) -> list[dict]:
+        """Outgoing lines made from ``line`` (their Previous PoS names the line or its PoS number)."""
+        found = self.next_lines.get(norm_key(line_ref(line)), []) + \
+            self.next_lines.get(norm_key(line.get(P.NUMBER)), [])
+        return [row for i, row in enumerate(found) if row is not line and all(row is not o for o in found[:i])]
 
     def transferred(self, row: dict) -> float:
         return self.used.get(norm_key(line_ref(row)), 0.0)
@@ -436,6 +449,8 @@ class TrancheFromPos:
     lines: list[dict]
     tranche: dict | None = None
     action: str = ""
+    linked: list[str] = field(default_factory=list)     # tranches linked in Source / Destination
+    unlinked: list[str] = field(default_factory=list)   # PoS lines of the other side without a tranche
 
 
 def _line_month(line: dict) -> datetime | None:
@@ -493,6 +508,26 @@ def create_tranches_from_pos(db: Database, settings: Settings, lines: list[dict]
         for line in group.lines:
             line[P.TRANCHE] = tranche.get(T.NUMBER)
         group.tranche, group.action = tranche, action
+    # after all tranches exist (a selection can hold both sides): Source / Destination from the
+    # Previous PoS / following lines of the certificates
+    index = TransferIndex(db, coefficient)
+    for group in groups:
+        for line in group.lines:
+            for other, is_source in [(s, True) for s in index.sources(line)] + \
+                                    [(f, False) for f in index.followers(line)]:
+                tranche = register.find_tranche(db, other.get(P.CONTRACT), other.get(P.TRANCHE))
+                if tranche is None:
+                    if line_ref(other) not in group.unlinked:
+                        group.unlinked.append(line_ref(other))
+                    continue
+                if tranche is group.tranche:
+                    continue
+                if is_source:
+                    register.link_tranches(tranche, group.tranche)
+                else:
+                    register.link_tranches(group.tranche, tranche)
+                if register.tranche_ref(tranche) not in group.linked:
+                    group.linked.append(register.tranche_ref(tranche))
     return groups
 
 

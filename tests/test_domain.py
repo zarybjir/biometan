@@ -859,3 +859,29 @@ def test_analytics_with_empty_tranches(db):
     result = analytics.overview(db, datetime(2026, 1, 1), datetime(2026, 12, 1))
     assert result.metrics["Tranches in"] == 0
     assert analytics.prediction(db, datetime(2026, 1, 1), datetime(2026, 12, 1), include_real=False) is not None
+
+
+def test_tranche_from_pos_links_sources(db, settings, incoming):
+    source = incoming.lines[0]
+    out = []
+    for i, previous in enumerate([transfer.line_ref(source), source[P.NUMBER]], start=1):   # line ref / PoS number
+        row = dict(source)
+        row.update({P.NUMBER: "CZOUT1", P.LINE: i, P.CONTRACT: "S-001", P.TRANCHE: None, P.PREVIOUS: previous,
+                    P.FOLLOWING: None})
+        db.pos.rows.append(row)
+        out.append(row)
+    group = transfer.create_tranches_from_pos(db, settings, out)[0]
+    ref = register.tranche_ref(incoming.tranche)
+    assert group.tranche[T.SOURCE] == ref and group.linked == [ref]
+    assert register.tranche_ref(group.tranche) in incoming.tranche[T.DESTINATION]
+
+
+def test_sync_links_both_sides(db):
+    sale = dict(db.tranches.rows[0], **{T.CONTRACT: "S-001", T.NUMBER: 7, T.SOURCE: None, T.DESTINATION: None})
+    db.tranches.rows.append(sale)
+    purchase = db.tranches.rows[0]
+    purchase[T.DESTINATION] = None
+    register.sync_links(db, "S-001#7", T.SOURCE, None, register.tranche_ref(purchase))
+    assert purchase[T.DESTINATION] == "S-001#7"
+    register.sync_links(db, "S-001#7", T.SOURCE, register.tranche_ref(purchase), None)
+    assert not purchase[T.DESTINATION]

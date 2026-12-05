@@ -221,9 +221,15 @@ class CertificatesTab(SheetTab):
             db, self.state.settings, rows, decide=replace_decision(self)))
         if not ok or not self.state.save(self):
             return
-        summary = [f"Contract {g.contract}: tranche {to_int(g.tranche.get(T.NUMBER))} ({g.action}), "
-                   f"{fmt_number(g.tranche.get(T.QUANTITY))} MWh, unit price "
-                   f"{fmt_number(g.tranche.get(T.UNIT_PRICE), 2) or '-'}" for g in result]
+        summary = []
+        for g in result:
+            summary.append(f"Contract {g.contract}: tranche {to_int(g.tranche.get(T.NUMBER))} ({g.action}), "
+                           f"{fmt_number(g.tranche.get(T.QUANTITY))} MWh, unit price "
+                           f"{fmt_number(g.tranche.get(T.UNIT_PRICE), 2) or '-'}")
+            if g.linked:
+                summary.append("    linked with " + ", ".join(g.linked))
+            if g.unlinked:
+                summary.append("    not linked, these lines have no tranche yet: " + ", ".join(g.unlinked))
         QMessageBox.information(self, "Create tranche", "\n".join(summary))
 
     def check_counterparties(self) -> None:

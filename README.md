@@ -83,6 +83,13 @@ celé: s chybným vzorem čísla PoS se neuloží nic.
   odkazy `Source`/`Destination` bez zbývajících řádků se odstraní. U nákupní tranše jen celý PoS:
   řádkům se zruší číslo tranše (nejde u řádků, které už byly převedeny). Prázdnou tranši lze rovnou
   smazat. Vygenerované soubory certifikátů zůstávají ve výstupní složce.
+- **Source / Destination / Position u tranše**: `Position` se vybírá (Buy / Sell, stejně `Entity_Position`
+  u smlouvy). `Source` a `Destination` se vybírají tlačítkem „Select...“ ze seznamu tranší s hledáním
+  (všechna slova musí sedět: smlouva, protistrana, měsíc, množství …). Přidaná nebo odebraná tranše
+  dostane opačný odkaz (Source ↔ Destination) automaticky.
+- **Create tranche** (Certificates): nová tranše dostane `Source` / `Destination` podle `Previous PoS`
+  označených certifikátů (odkaz `<PoS>#<řádek>` i jen číslo PoS) a podle řádků, které z nich vznikly.
+  Řádky protistrany, které ještě nemají tranši, souhrn vypíše.
 - **Mazání řádků v Certificates** (Delete): řádek, který patří do tranše, se odebere stejně jako přes
   „Remove selected“ (objem se vrátí zdrojům, upraví se tranše a odkazy; řádky víceřádkového PoS
   mohou zůstat s nulovým množstvím). Příchozí řádek, který už byl převeden, smazat nejde. Při smazání
