@@ -8,7 +8,7 @@ import pandas as pd
 
 from ..schema import C, P, T
 from ..store import Database
-from ..util import norm_key, to_float
+from ..util import month_start, norm_key, to_float
 from . import register
 
 
@@ -58,9 +58,9 @@ def overview(db: Database, start: datetime, end: datetime, include_preliminary: 
     contracts = {norm_key(r.get(C.NUMBER)): r for r in db.contracts.rows}
     pos_records = []
     for row in db.pos.rows:
-        month = row.get(P.DELIVERY_MONTH)
+        month = month_start(row.get(P.DELIVERY_MONTH))
         pos_records.append({
-            "month": pd.Timestamp(month.year, month.month, 1) if month else pd.NaT,
+            "month": pd.Timestamp(month) if month else pd.NaT,
             "number": norm_key(row.get(P.NUMBER)),
             "direction": register.direction(contracts.get(norm_key(row.get(P.CONTRACT)))) or "unknown",
         })

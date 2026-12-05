@@ -133,7 +133,7 @@ class MainWindow(QMainWindow):
         settings = self.state.settings
         needed = (str(self.state.db.path).lower().endswith(".xlsb") if self.state.db is not None else False) \
             or settings.get("pdf_export") == "excel" or settings.get("save_method") == "excel"
-        if not needed or settings.get("prewarm_excel") is False:
+        if not needed or not settings.get("prewarm_excel", True):
             return
 
         def start() -> None:
@@ -200,7 +200,8 @@ class MainWindow(QMainWindow):
 
     def update_status(self) -> None:
         if self.state.db is None:
-            self.status.setText(self.state.load_error or "No database loaded.")
+            self.status.setText(" | ".join(filter(None, [self.state.load_error or "No database loaded.",
+                                                          self.state.settings.load_error])))
             return
         db = self.state.db
         text = (f"{db.path}  |  contracts {len(db.contracts.rows)}, tranches {len(db.tranches.rows)}, "
@@ -209,6 +210,8 @@ class MainWindow(QMainWindow):
             text += f", last save {db.save_seconds:.1f} s ({db.save_method})"
         if db.save_note:
             text += f"  |  fallback used: {db.save_note[:200]}"
+        if self.state.settings.load_error:
+            text += "  |  " + self.state.settings.load_error
         if db.warnings:
             text += "  |  " + " ".join(db.warnings)
         if self.state.parties_error:

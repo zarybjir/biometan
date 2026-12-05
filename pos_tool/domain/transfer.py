@@ -18,7 +18,7 @@ from datetime import datetime
 from ..config import Settings
 from ..schema import C, P, T
 from ..store import Database
-from ..util import is_blank, join_refs, norm_key, split_refs, to_float, to_int, to_text
+from ..util import is_blank, join_refs, month_start, norm_key, split_refs, to_float, to_int, to_text
 from . import register
 from . import missing
 from .counterparties import CounterpartyList, Party
@@ -304,7 +304,7 @@ def transfer(db: Database, settings: Settings, parties: CounterpartyList, *,
     if register.ci_out_of_range(target, ci):
         warnings.append(f"CI {ci} is outside the contract range "
                         f"{target.get(C.CI_MIN)} .. {target.get(C.CI_MAX)}.")
-    month = register.tranche_month(source_tranche) or datetime(issue_date.year, issue_date.month, 1)
+    month = register.tranche_month(source_tranche) or month_start(issue_date)
 
     if target_tranche is not None:
         tranche, action = target_tranche, "extended"
@@ -366,8 +366,7 @@ class TrancheFromPos:
 
 
 def _line_month(line: dict) -> datetime | None:
-    month = line.get(P.DELIVERY_MONTH) or line.get(P.ISSUANCE)
-    return datetime(month.year, month.month, 1) if month else None
+    return month_start(line.get(P.DELIVERY_MONTH) or line.get(P.ISSUANCE))
 
 
 def group_lines_for_tranches(db: Database, lines: list[dict]) -> list[TrancheFromPos]:

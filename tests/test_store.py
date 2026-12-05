@@ -184,3 +184,13 @@ def test_excel_blocks():
     assert blocks(plan) == [(2, 3, 0, [["x", "b", "y"], ["X", "B", "Y"]]), (4, 4, 4, [["z", "=A4", "w"]])]
     plan.ops = [CellOp(2, 4, "z"), CellOp(2, 6, "w")]          # gap over a formula column: two calls
     assert blocks(plan) == [(2, 2, 4, [["z"]]), (2, 2, 6, [["w"]])]
+
+
+def test_unreadable_settings_are_kept(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text("{broken", encoding="utf-8")
+    settings = Settings.load(path)
+    assert settings.load_error and (tmp_path / "settings.json.bad").read_text() == "{broken"
+    settings["theme"] = "dark"
+    settings.save()
+    assert Settings.load(path).get("theme") == "dark" and not list(tmp_path.glob("*.tmp"))

@@ -79,7 +79,7 @@ Zadání a popis karet: `README.md`.
   `add_to_tranche` (přičtení objemu, vážené CI), `rename_contract_refs`. Sloupce jsou volitelné –
   když v sešitu chybí, hodnoty se nezapisují.
 - Excel automatizace (uložení přes xlwings, PDF) běží jen ve vlákně `excel_thread` (COM objekty patří
-  vláknu); skrytý Excel vlastní `excel_thread.excel_app()`. Po startu se skrytý Excel spustí na pozadí (`prewarm`), UI čeká přes `excel_thread.waiter`
+  vláknu); skrytý Excel vlastní `excel_thread.excel_app()`. Po startu se skrytý Excel spustí na pozadí (`prewarm`; vypnout `prewarm_excel: false` v settings.json), UI čeká přes `excel_thread.waiter`
   (okno se překresluje). PDF po exportu: `certificate.generate(..., pdf_jobs=[])` vrátí hned, stav
   ve stavovém řádku. Excel se zavírá v `aboutToQuit` → `excel_thread.shutdown`.
 - Rychlý start: pandas se načítá až při zobrazení Overview/Prediction (nic v UI ho neimportuje
@@ -106,6 +106,8 @@ Zadání a popis karet: `README.md`.
 - Směr smlouvy podle `Entity_Position`: `Buy` = příchozí, `Sell` = odchozí.
 - Cena: `Price_Base + (CI_Base − CI) × Price_Step`, zaokrouhleno na 2 desetinná místa.
 - Hodnoty, které na PoS chybí, se doplňují z `Settings.defaults`, ne natvrdo v kódu.
+- `settings.json` se zapisuje atomicky (dočasný soubor + `os.replace`); nečitelný soubor se při startu
+  přejmenuje na `settings.json.bad` a důvod je ve stavovém řádku (`Settings.load_error`).
 - Skutečná data (databáze `.xlsb`, e-maily `.msg`, counterparty list) do repozitáře nepatří –
   repozitář je veřejný. Testy používají jen `tests/fixtures.py`.
 - `run_pos_tool.bat` nesmí vytvářet virtuální prostředí: zásady skupiny u uživatele blokují

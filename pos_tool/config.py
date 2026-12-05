@@ -10,6 +10,8 @@ import os
 from copy import deepcopy
 from pathlib import Path
 
+from .util import clean_path
+
 APP_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_TEMPLATE = APP_DIR / "templates" / "PoS_Template_4.0.xlsx"
 
@@ -21,8 +23,9 @@ DEFAULTS: dict = {
     "certificate_archive": "",       # folder with the PoS documents: <year>/<month>/ or <month>/
     "backup_dir": "",
     "keep_backups": 20,
-    "save_method": "auto",
-    "counterparty_info": {},         # addresses / certificate numbers entered when issuing a PoS           # auto | sql | excel | openpyxl
+    "save_method": "auto",           # auto | xml | excel | sql | openpyxl
+    "prewarm_excel": True,           # start the hidden Excel after start-up (Windows, .xlsb / PDF via Excel)
+    "counterparty_info": {},         # addresses / certificate numbers entered when issuing a PoS
     "theme": "light",
     "report_email": "",
     "pdf_export": "none",            # none | excel | libreoffice
@@ -51,7 +54,6 @@ DEFAULTS: dict = {
     # Values used when a field is missing on the source PoS.
     "defaults": {
         "hhv_lhv_coefficient": 1.1,
-        "compression": 4.6,
         "product_type": "Biomethane",
         "chain_of_custody": "Mass balance",
         "eu_red_compliant": True,
@@ -88,21 +90,36 @@ class Settings:
     def __init__(self, data: dict | None = None, path: Path | None = None):
         self.path = path or settings_path()
         self.data = _merge(DEFAULTS, data or {})
+        self.load_error = ""          # the settings file could not be read (shown in the status bar)
 
     @classmethod
     def load(cls, path: Path | None = None) -> "Settings":
+        """An unreadable file is kept as settings.json.bad (it would be overwritten by the next save)."""
         target = path or settings_path()
-        data = {}
+        data, error = {}, ""
         if target.exists():
             try:
                 data = json.loads(target.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+                if not isinstance(data, dict):
+                    raise ValueError("not a JSON object")
+            except (OSError, ValueError) as exc:
                 data = {}
-        return cls(data, target)
+                bad = target.with_name(target.name + ".bad")
+                try:
+                    os.replace(target, bad)
+                    error = f"Settings file could not be read ({exc}); kept as {bad.name}, defaults are used."
+                except OSError:
+                    error = f"Settings file could not be read ({exc}); defaults are used."
+        settings = cls(data, target)
+        settings.load_error = error
+        return settings
 
     def save(self) -> None:
+        """Written to a temporary file first, then renamed (an interrupted write leaves the old file)."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.path.write_text(json.dumps(self.data, indent=2, ensure_ascii=False), encoding="utf-8")
+        tmp = self.path.with_name(self.path.name + ".tmp")
+        tmp.write_text(json.dumps(self.data, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, self.path)
 
     def __getitem__(self, key):
         return self.data[key]
@@ -119,7 +136,7 @@ class Settings:
     def template(self) -> Path:
         """Certificate template: the configured file, or the one shipped with the application
         (a stored path stops working when the application folder is moved or renamed)."""
-        configured = Path(str(self.data.get("template_path") or "").strip().strip('"'))
+        configured = Path(clean_path(self.data.get("template_path") or ""))
         if str(configured) not in ("", ".") and configured.is_file():
             return configured
         return DEFAULT_TEMPLATE

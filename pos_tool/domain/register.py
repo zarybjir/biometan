@@ -7,7 +7,7 @@ from typing import Callable
 
 from ..schema import BUY, NO, SELL, YES, C, P, T
 from ..store import Database
-from ..util import join_refs, norm_key, split_refs, to_float, to_int, to_text
+from ..util import add_months, join_refs, month_start, norm_key, split_refs, to_datetime, to_float, to_int, to_text
 
 
 # ---------------------------------------------------------------- contracts
@@ -171,9 +171,8 @@ def rename_contract_pos(db: Database, old, new) -> int:
 def contract_valid(contract: dict, month: datetime) -> bool:
     """Is the contract valid in the delivery month (Start_Date .. End_Date overlaps the month)?
     A missing date does not limit the validity."""
-    from ..util import add_months, to_datetime
     start, end = to_datetime(contract.get(C.START)), to_datetime(contract.get(C.END))
-    first = datetime(month.year, month.month, 1)
+    first = month_start(month)
     after = add_months(first, 1)
     if start is not None and start >= after:
         return False
@@ -215,8 +214,7 @@ def add_to_tranche(contract: dict, tranche: dict, volume: float, ci: float | Non
 
 
 def tranche_month(row: dict) -> datetime | None:
-    month = row.get(T.DELIVERY_MONTH) or row.get(T.DELIVERY_DATE)
-    return datetime(month.year, month.month, 1) if month else None
+    return month_start(row.get(T.DELIVERY_MONTH) or row.get(T.DELIVERY_DATE))
 
 
 def pos_lines_of_tranche(db: Database, contract_number, number) -> list[dict]:

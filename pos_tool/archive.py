@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .schema import P
-from .util import to_datetime, to_text
+from .util import month_start, to_text
 
 DOCUMENT_SUFFIXES = {".pdf", ".xlsx", ".xlsm", ".xls", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".msg", ".eml",
                      ".docx", ".doc"}
@@ -44,9 +44,8 @@ def _months(lines: list[dict]) -> list[datetime]:
     out = []
     for row in lines:
         for column in (P.ISSUANCE, P.DELIVERY_MONTH):
-            value = to_datetime(row.get(column))
-            if value is not None:
-                month = datetime(value.year, value.month, 1)
+            month = month_start(row.get(column))
+            if month is not None:
                 if month not in out:
                     out.append(month)
     return out
