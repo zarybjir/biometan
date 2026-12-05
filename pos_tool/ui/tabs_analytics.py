@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..util import fmt_number
 from .models import FrameModel
 from .state import AppState
 from .theme import style_table
@@ -76,14 +77,38 @@ def setup_table(view: QTableView) -> None:
     view.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
 
 
-class OverviewTab(QWidget):
+class AnalyticsTab(QWidget):
+    """Computed only while the tab is visible (pandas is loaded on first use)."""
+
+    def __init__(self, state: AppState, parent=None):
+        super().__init__(parent)
+        self.state = state
+        self._stale = True
+        state.data_changed.connect(self.refresh)
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if self._stale:
+            self.refresh()
+
+    def refresh(self, *_) -> None:
+        if not self.isVisible():
+            self._stale = True
+            return
+        self._stale = False
+        self.compute()
+
+    def compute(self) -> None:
+        raise NotImplementedError
+
+
+class OverviewTab(AnalyticsTab):
     CARDS = ["Incoming volume [MWh]", "Outgoing volume [MWh]", "Incoming invoicing [EUR]",
              "Outgoing invoicing [EUR]", "Margin [EUR]", "PoS received", "PoS issued", "Tranches in",
              "Tranches out", "Contracts with deliveries", "Contracts total"]
 
     def __init__(self, state: AppState, parent=None):
-        super().__init__(parent)
-        self.state = state
+        super().__init__(state, parent)
         layout = QVBoxLayout(self)
         top = QHBoxLayout()
         top.addWidget(QLabel("Period:"))
@@ -110,47 +135,32 @@ class OverviewTab(QWidget):
         setup_table(self.table)
         layout.addWidget(self.table, 1)
 
-        self.range.connect_changed(lambda *_: self.refresh())
-        self.preliminary.toggled.connect(lambda *_: self.refresh())
-        state.data_changed.connect(self.refresh)
-        self.refresh()
+        self.range.connect_changed(self.refresh)
+        self.preliminary.toggled.connect(self.refresh)
 
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        if getattr(self, "_stale", True):
-            self.refresh()
-
-    def refresh(self) -> None:
-        """Computed only while the tab is visible (pandas is loaded on first use)."""
-        if not self.isVisible():
-            self._stale = True
-            return
-        self._stale = False
-        import pandas as pd
-
+    def compute(self) -> None:
         from ..domain import analytics
         db = self.state.db
         if db is None:
             for value in self.values.values():
                 value.setText("-")
-            self.model.set_frame(pd.DataFrame())
+            self.model.set_frame(None)
             return
         start, end = self.range.range()
         result = analytics.overview(db, start, end, self.preliminary.isChecked())
         for name, label in self.values.items():
             number = result.metrics.get(name, 0)
             decimals = 0 if not name.endswith("]") else (2 if "EUR" in name else 3)
-            label.setText(f"{number:,.{decimals}f}".replace(",", " "))
+            label.setText(fmt_number(number, decimals))
         monthly = result.monthly.copy()
         for column in ("PoS in", "PoS out"):
             monthly[column] = monthly[column].astype(float)
         self.model.set_frame(with_total(monthly, "Month"))
 
 
-class PredictionTab(QWidget):
+class PredictionTab(AnalyticsTab):
     def __init__(self, state: AppState, parent=None):
-        super().__init__(parent)
-        self.state = state
+        super().__init__(state, parent)
         layout = QVBoxLayout(self)
         top = QHBoxLayout()
         top.addWidget(QLabel("Period:"))
@@ -179,28 +189,15 @@ class PredictionTab(QWidget):
         setup_table(self.table)
         layout.addWidget(self.table, 1)
 
-        self.range.connect_changed(lambda *_: self.refresh())
-        self.detail.currentIndexChanged.connect(lambda *_: self.refresh())
-        self.include_real.toggled.connect(lambda *_: self.refresh())
-        state.data_changed.connect(self.refresh)
-        self.refresh()
+        self.range.connect_changed(self.refresh)
+        self.detail.currentIndexChanged.connect(self.refresh)
+        self.include_real.toggled.connect(self.refresh)
 
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        if getattr(self, "_stale", True):
-            self.refresh()
-
-    def refresh(self) -> None:
-        if not self.isVisible():
-            self._stale = True
-            return
-        self._stale = False
-        import pandas as pd
-
+    def compute(self) -> None:
         from ..domain import analytics
         db = self.state.db
         if db is None:
-            self.model.set_frame(pd.DataFrame())
+            self.model.set_frame(None)
             return
         start, end = self.range.range()
         frame = analytics.prediction(db, start, end, per_contract=self.detail.currentIndex() == 1,

@@ -268,6 +268,8 @@ class CertificatesTab(SheetTab):
 # ================================================================== Tranches
 class TranchesTab(SheetTab):
     sheet_name = schema.TRANCHES
+    QUANTITY_TIP = ("Change HHV of the selected lines: return part of the volume to the source tranche "
+                    "or take more from it")
 
     def after_delete(self, rows: list[dict]) -> None:
         for tranche in rows:
@@ -304,9 +306,7 @@ class TranchesTab(SheetTab):
         self.remove_certs_btn = button("Remove selected", variant="danger",
                                        tooltip="Remove the selected PoS lines from this tranche")
         self.remove_certs_btn.clicked.connect(self.remove_certificates)
-        self.quantity_btn = button("Change quantity",
-                                   tooltip="Change HHV of the selected lines: return part of the volume to "
-                                           "the source tranche or take more from it")
+        self.quantity_btn = button("Change quantity", tooltip=self.QUANTITY_TIP)
         self.quantity_btn.clicked.connect(self.change_quantities)
         head.addWidget(self.quantity_btn)
         head.addWidget(self.remove_certs_btn)
@@ -384,7 +384,7 @@ class TranchesTab(SheetTab):
         self.add_certs_btn.setEnabled(outgoing and real)
         self.remove_certs_btn.setEnabled(bool(lines))
         self.quantity_btn.setEnabled(bool(lines) and outgoing)
-        self.quantity_btn.setToolTip(self.quantity_btn.toolTip() if outgoing else
+        self.quantity_btn.setToolTip(self.QUANTITY_TIP if outgoing else
                                      "Only for tranches of sales contracts (issued PoS)")
         self.add_certs_btn.setToolTip("Open Export with this tranche as the target" if outgoing and real else
                                       "Only for real tranches of sales contracts")

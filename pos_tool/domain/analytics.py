@@ -12,8 +12,11 @@ from ..util import month_start, norm_key, to_float
 from . import register
 
 
-def _tranche_frame(db: Database) -> pd.DataFrame:
-    contracts = {norm_key(r.get(C.NUMBER)): r for r in db.contracts.rows}
+def _contracts(db: Database) -> dict:
+    return {norm_key(r.get(C.NUMBER)): r for r in db.contracts.rows}
+
+
+def _tranche_frame(db: Database, contracts: dict) -> pd.DataFrame:
     records = []
     for row in db.tranches.rows:
         contract = contracts.get(norm_key(row.get(T.CONTRACT)))
@@ -52,12 +55,12 @@ class Overview:
 
 
 def overview(db: Database, start: datetime, end: datetime, include_preliminary: bool = False) -> Overview:
-    frame = _in_range(_tranche_frame(db), start, end)
+    contracts = _contracts(db)
+    frame = _in_range(_tranche_frame(db, contracts), start, end)
     if not include_preliminary:
         frame = frame[~frame["preliminary"]]
     incoming, outgoing = frame[frame["direction"] == "in"], frame[frame["direction"] == "out"]
 
-    contracts = {norm_key(r.get(C.NUMBER)): r for r in db.contracts.rows}
     pos_records = []
     for row in db.pos.rows:
         month = month_start(row.get(P.DELIVERY_MONTH))
@@ -98,7 +101,7 @@ def overview(db: Database, start: datetime, end: datetime, include_preliminary: 
 def prediction(db: Database, start: datetime, end: datetime, per_contract: bool = False,
                include_real: bool = True) -> pd.DataFrame:
     """Planned deliveries per month (preliminary and optionally real tranches)."""
-    frame = _in_range(_tranche_frame(db), start, end)
+    frame = _in_range(_tranche_frame(db, _contracts(db)), start, end)
     if not include_real:
         frame = frame[frame["preliminary"]]
     frame = frame.assign(

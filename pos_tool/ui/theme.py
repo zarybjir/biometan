@@ -96,8 +96,6 @@ def apply_theme(app: QApplication, name: str = "light") -> None:
         QWidget#appHeader {{ background: {c['header']}; border-bottom: 1px solid {c['border']}; }}
         QLabel#appTitle {{ font-size: 13pt; font-weight: 600; color: {c['text']}; }}
         QLabel#appSubtitle {{ color: {c['muted']}; }}
-        QTabWidget::pane {{ border: none; background: {c['window']}; }}
-        QTabWidget::tab-bar {{ left: 16px; }}
         QTabBar {{ background: {c['header']}; }}
         QTabBar::tab {{ background: transparent; color: {c['muted']}; padding: 12px 16px 10px 16px;
             margin-right: 2px; border: none; border-bottom: 2px solid transparent; font-weight: 500; }}
@@ -187,8 +185,7 @@ def apply_theme(app: QApplication, name: str = "light") -> None:
         QLabel#cardTitle {{ color: {c['muted']}; font-size: 9pt; }}
         QLabel#muted {{ color: {c['muted']}; }}
         QLabel#sectionTitle {{ font-weight: 600; font-size: 11pt; color: {c['text']}; }}
-        QLabel#pill {{ background: {c['accent_soft']}; color: {c['accent_text']}; border-radius: 10px;
-            padding: 3px 10px; font-weight: 600; }}
+        QLabel#error {{ color: {c['danger']}; }}
         QScrollArea {{ border: none; background: transparent; }}
         QScrollArea > QWidget > QWidget {{ background: transparent; }}
         QSplitter::handle {{ background: transparent; }}

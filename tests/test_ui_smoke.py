@@ -352,3 +352,21 @@ def test_delete_issued_pos_and_tranche_keeps_links_consistent(window, monkeypatc
     saved = Database(db).load()
     purchase = next(t for t in saved.tranches.rows if t["Contract number"] == "B-001")
     assert not purchase.get("Destination")
+
+
+def test_settings_validate_first_and_keep_all_entities(window, monkeypatch):
+    win, _, _ = window
+    tab, settings = win.settings_tab, win.state.settings
+    settings["entities"] = {f"E{i}": {"name": f"Entity {i}", "pos_number_pattern": f"E{i}{{seq}}"} for i in range(5)}
+    tab.load()
+    assert len(tab.entity_fields) == 6
+    old_output = settings["output_dir"]
+    tab.output.setText("changed")
+    tab.entity_fields[0][2].setText("no sequence")
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warnings.append(a[2])))
+    assert not tab.save() and warnings
+    assert settings["output_dir"] == old_output          # nothing assigned before the check
+    tab.entity_fields[0][2].setText("E0{seq}")
+    assert tab.save()
+    assert len(settings["entities"]) == 5 and settings["output_dir"] == "changed"

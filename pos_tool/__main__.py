@@ -47,15 +47,18 @@ def step(text: str) -> None:
 
 
 def _enable_faulthandler() -> None:
-    """Native crashes (e.g. inside Qt) are written to the console and to the log file."""
+    """Native crashes (e.g. inside Qt) are written to the crash log, without it to the console.
+    faulthandler keeps one target: a second enable() would replace the first."""
     global _FAULT_LOG
     try:
-        if sys.stderr:
-            faulthandler.enable(sys.stderr)
         _FAULT_LOG = LOG_FILE.with_name("pos_tool_crash.log").open("a", encoding="utf-8")
         faulthandler.enable(_FAULT_LOG)
     except (OSError, ValueError, AttributeError):
-        pass
+        try:
+            if sys.stderr:
+                faulthandler.enable(sys.stderr)
+        except (OSError, ValueError, AttributeError):
+            pass
 
 
 def main(argv: list[str] | None = None) -> int:
