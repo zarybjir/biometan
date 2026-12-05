@@ -66,12 +66,14 @@ counterparty list a názvy vlastních entit (CEECZ, CEEHU) tak, jak jsou v count
   (pořadí tranše pod smlouvou). Když se v detailu tranše změní smlouva nebo pořadí, aplikace nabídne
   přesunout i řádky PoS a odkazy `Source`/`Destination`; při změně čísla smlouvy totéž pro všechny
   její řádky PoS. Přečíslování předběžných tranší posouvá jejich vazby také.
-- **Odebrání certifikátů z tranše**: v „PoS list“ označit řádky → „Remove selected“. U prodejní
-  tranše se odchozí řádky PoS smažou, objem se vrátí do zdrojových (nákupních) řádků
-  (`Following PoS`), sníží se množství tranše, přepočte CI a cena a odstraní se odkazy
-  `Source`/`Destination` bez zbývajících řádků. U nákupní tranše se řádkům jen zruší číslo tranše
-  (nejde u řádků, které už byly převedeny). Prázdnou tranši lze rovnou smazat. Vygenerované soubory
-  certifikátů zůstávají ve výstupní složce.
+- **Odebrání certifikátů z tranše**: v „PoS list“ označit řádky → „Remove selected“. PoS se nikdy
+  nerozděluje. U prodejní tranše: když jsou označené všechny řádky PoS, PoS se smaže; když jen
+  některé řádky víceřádkového PoS, zůstanou v PoS s nulovým množstvím (`Quantity HHV/LHV/MJ` = 0),
+  `Sn`, emise a CI se nemění. Objem se vždy vrátí do zdrojových (nákupních) řádků. Tranši se sníží
+  množství a přepočte CI (CI každého PoS podle `Sn`, mezi PoS váženo objemem), cena a hodnota;
+  odkazy `Source`/`Destination` bez zbývajících řádků se odstraní. U nákupní tranše jen celý PoS:
+  řádkům se zruší číslo tranše (nejde u řádků, které už byly převedeny). Prázdnou tranši lze rovnou
+  smazat. Vygenerované soubory certifikátů zůstávají ve výstupní složce.
 - **Rozvržení okna** (Settings → Layout): „Save layout“ uloží velikost okna, šířky panelů, šířky
   sloupců a filtry (hledání, filtry sloupců, Direction, Show preliminary); použijí se při dalším
   spuštění. Při zavření se nic neukládá automaticky. „Reset layout“ vrátí výchozí šířky, zruší

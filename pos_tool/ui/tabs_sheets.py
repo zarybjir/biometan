@@ -383,8 +383,10 @@ class TranchesTab(SheetTab):
         outgoing = register.direction(contract) == "out"
         volume = sum(transfer.line_hhv(r) for r in lines)
         numbers = ", ".join(dict.fromkeys(to_text(r.get(P.NUMBER)) or "" for r in lines))
-        what = ("The PoS lines are deleted and their volume returns to the source tranches."
-                if outgoing else "The lines are removed from this tranche (they stay in the PoS sheet).")
+        what = ("A PoS is not split: a PoS with all lines selected is deleted, lines of a PoS with other "
+                "lines left stay with zero quantity (Sn and CI unchanged). The volume returns to the "
+                "source tranches." if outgoing else
+                "Whole PoS only. The lines are removed from this tranche (they stay in the PoS sheet).")
         if QMessageBox.question(self, "Remove certificates",
                                 f"Remove {len(lines)} line(s) of PoS {numbers} ({fmt_number(volume)} MWh) "
                                 f"from tranche {register.tranche_ref(self.current)}?\n\n{what}") != QMessageBox.Yes:
@@ -404,7 +406,11 @@ class TranchesTab(SheetTab):
             deleted = True
         if not self.state.save(self):
             return
-        text = [f"Removed {result.removed} line(s), {fmt_number(result.volume)} MWh."]
+        text = [f"{fmt_number(result.volume)} MWh taken off the tranche."]
+        if result.removed:
+            text.append(f"Lines deleted / unassigned: {result.removed}.")
+        if result.zeroed:
+            text.append(f"Lines kept with zero quantity: {result.zeroed}.")
         if result.source_tranches:
             text.append("Volume returned to: " + ", ".join(result.source_tranches))
         if result.pos_numbers:

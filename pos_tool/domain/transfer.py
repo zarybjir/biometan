@@ -428,21 +428,53 @@ def create_tranches_from_pos(db: Database, settings: Settings, lines: list[dict]
 # ------------------------------------------------------- removing from a tranche
 @dataclass
 class RemoveResult:
-    removed: int                      # PoS lines removed (outgoing) or unassigned (incoming)
+    removed: int                      # PoS lines deleted (outgoing) or unassigned (incoming)
     volume: float                     # HHV taken off the tranche
     pos_numbers: list[str]            # outgoing PoS numbers that no longer exist at all
     source_tranches: list[str]        # source tranches that got volume back
     empty: bool                       # the tranche has no PoS lines left
+    zeroed: int = 0                   # lines kept with zero quantity (part of a multi-line PoS)
+
+
+QUANTITY_COLUMNS = (P.HHV, P.LHV, P.MJ)
+
+
+def pos_ci(lines: list[dict]) -> float | None:
+    """CI of one PoS: line CI weighted by Sn (the line shares), not by the current quantity."""
+    pairs = [(to_float(r.get(P.CI)), to_float(r.get(P.SN))) for r in lines]
+    pairs = [(ci, sn) for ci, sn in pairs if ci is not None]
+    if not pairs:
+        return None
+    if all(sn is not None and sn > 0 for _, sn in pairs):
+        return sum(ci * sn for ci, sn in pairs) / sum(sn for _, sn in pairs)
+    return sum(ci for ci, _ in pairs) / len(pairs)
+
+
+def tranche_ci(lines: list[dict], coefficient: float) -> float | None:
+    """CI of a tranche: CI of each PoS (by Sn) weighted by the PoS volume in the tranche."""
+    groups: dict[str, list[dict]] = {}
+    for line in lines:
+        groups.setdefault(norm_key(line.get(P.NUMBER)), []).append(line)
+    known = []
+    for group in groups.values():
+        ci, volume = pos_ci(group), sum(line_hhv(r, coefficient) for r in group)
+        if ci is not None and volume > 0:
+            known.append((ci, volume))
+    if not known:
+        return None
+    return round(sum(ci * v for ci, v in known) / sum(v for _, v in known), 2)
 
 
 def remove_from_tranche(db: Database, settings: Settings, tranche: dict, lines: list[dict]) -> RemoveResult:
-    """Take PoS lines out of a tranche.
+    """Take PoS lines out of a tranche. A PoS is never split:
 
-    Sales tranche: the issued PoS lines are deleted; the incoming lines they came from get the
-    volume back (their Following PoS loses the number when no line of that PoS refers to them
-    any more) and Source/Destination links without remaining lines are removed.
-    Purchase tranche: the lines are only unassigned from the tranche (not when already transferred).
-    Quantity, CI (volume-weighted over the remaining lines), price and value are updated."""
+    Sales tranche: when all lines of a PoS are chosen, the PoS lines are deleted. When only some
+    lines of a multi-line PoS are chosen, these lines stay in the PoS with zero quantity
+    (Sn, emissions and CI of the PoS do not change). Either way the incoming lines they came from
+    get the volume back; Following PoS loses the number only when the PoS no longer exists, and
+    Source/Destination links without remaining lines are removed.
+    Purchase tranche: whole PoS only, the lines are unassigned from the tranche (not when already
+    transferred). Quantity, CI (by PoS, see tranche_ci), price and value of the tranche are updated."""
     contract = register.find_contract(db, tranche.get(T.CONTRACT))
     coefficient = settings.default("hhv_lhv_coefficient")
     key, number = norm_key(tranche.get(T.CONTRACT)), to_int(tranche.get(T.NUMBER))
@@ -451,31 +483,49 @@ def remove_from_tranche(db: Database, settings: Settings, tranche: dict, lines: 
         raise TransferError("The selected lines do not belong to this tranche.")
     volume = sum(line_hhv(r, coefficient) for r in chosen)
     outgoing = register.direction(contract) == "out"
+    in_tranche = register.pos_lines_of_tranche(db, tranche.get(T.CONTRACT), number)
+    chosen_ids = {id(r) for r in chosen}
+    partial = {norm_key(r.get(P.NUMBER)) for r in in_tranche
+               if id(r) not in chosen_ids and norm_key(r.get(P.NUMBER)) in
+               {norm_key(c.get(P.NUMBER)) for c in chosen}}
     gone_numbers: list[str] = []
     returned: list[str] = []
+    zeroed = 0
     if outgoing:
         by_ref = {norm_key(line_ref(r)): r for r in db.pos.rows}
-        ids = {id(r) for r in chosen}
-        db.pos.rows = [r for r in db.pos.rows if id(r) not in ids]
+        delete = [r for r in chosen if norm_key(r.get(P.NUMBER)) not in partial]
+        keep = [r for r in chosen if norm_key(r.get(P.NUMBER)) in partial]
+        for line in keep:
+            for column in QUANTITY_COLUMNS:
+                if column in line or column in db.pos.headers:
+                    line[column] = 0
+            zeroed += 1
+        delete_ids = {id(r) for r in delete}
+        db.pos.rows = [r for r in db.pos.rows if id(r) not in delete_ids]
         for line in chosen:
             pos_number = to_text(line.get(P.NUMBER)) or ""
             for ref in split_refs(line.get(P.PREVIOUS)):
                 source = by_ref.get(norm_key(ref))
                 if source is None:
                     continue
-                still = any(norm_key(r.get(P.NUMBER)) == norm_key(pos_number)
-                            and norm_key(ref) in {norm_key(x) for x in split_refs(r.get(P.PREVIOUS))}
-                            for r in db.pos.rows)
-                if not still:
-                    source[P.FOLLOWING] = join_refs([x for x in split_refs(source.get(P.FOLLOWING))
-                                                     if norm_key(x) != norm_key(pos_number)])
+                if id(line) in delete_ids:
+                    still = any(norm_key(r.get(P.NUMBER)) == norm_key(pos_number)
+                                and norm_key(ref) in {norm_key(x) for x in split_refs(r.get(P.PREVIOUS))}
+                                for r in db.pos.rows)
+                    if not still:
+                        source[P.FOLLOWING] = join_refs([x for x in split_refs(source.get(P.FOLLOWING))
+                                                         if norm_key(x) != norm_key(pos_number)])
                 src_tranche = register.find_tranche(db, source.get(P.CONTRACT), source.get(P.TRANCHE))
                 if src_tranche is not None and register.tranche_ref(src_tranche) not in returned:
                     returned.append(register.tranche_ref(src_tranche))
             if not any(norm_key(r.get(P.NUMBER)) == norm_key(pos_number) for r in db.pos.rows):
                 if pos_number not in gone_numbers:
                     gone_numbers.append(pos_number)
+        removed = len(delete)
     else:
+        if partial:
+            names = sorted({to_text(r.get(P.NUMBER)) or "" for r in chosen if norm_key(r.get(P.NUMBER)) in partial})
+            raise TransferError("A PoS cannot be split. Select all lines of PoS " + ", ".join(names) + ".")
         index = TransferIndex(db, coefficient)
         moved = [line_ref(r) for r in chosen if index.transferred(r) > EPS]
         if moved:
@@ -483,13 +533,13 @@ def remove_from_tranche(db: Database, settings: Settings, tranche: dict, lines: 
                                 + ", ".join(moved))
         for line in chosen:
             line[P.TRANCHE] = None
+        removed = len(chosen)
 
     remaining = register.pos_lines_of_tranche(db, tranche.get(T.CONTRACT), number)
     tranche[T.QUANTITY] = round(max((to_float(tranche.get(T.QUANTITY)) or 0.0) - volume, 0.0), 3)
-    weighted = [(to_float(r.get(P.CI)), line_hhv(r, coefficient)) for r in remaining]
-    known = [(ci, v) for ci, v in weighted if ci is not None and v > 0]
-    if known:
-        tranche[T.CI] = round(sum(ci * v for ci, v in known) / sum(v for _, v in known), 2)
+    ci = tranche_ci(remaining, coefficient)
+    if ci is not None:
+        tranche[T.CI] = ci
     price = register.unit_price(contract, tranche.get(T.CI)) if contract else None
     if price is not None:
         tranche[T.UNIT_PRICE] = price
@@ -513,4 +563,4 @@ def remove_from_tranche(db: Database, settings: Settings, tranche: dict, lines: 
             src = register.find_tranche(db, contract_no, src_no)
             if src is not None:
                 register.remove_link(src, T.DESTINATION, mine)
-    return RemoveResult(len(chosen), round(volume, 3), gone_numbers, returned, not remaining)
+    return RemoveResult(removed, round(volume, 3), gone_numbers, returned, not remaining, zeroed)

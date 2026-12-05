@@ -567,25 +567,40 @@ def test_remove_certificates_from_sales_tranche(db_path, settings, parties):
     sale = result.tranche
     assert sale[T.QUANTITY] == pytest.approx(400)
     out = result.new_rows
+    ci_before = sale[T.CI]
+    sn_before = out[1][P.SN]
+    # one line of a two-line PoS: the line stays with zero quantity, the PoS is not split
     removed = transfer.remove_from_tranche(db, settings, sale, [out[1]])
-    assert removed.removed == 1 and removed.volume == pytest.approx(100)
-    assert sale[T.QUANTITY] == pytest.approx(300) and sale[T.VALUE] == pytest.approx(round(300 * sale[T.UNIT_PRICE], 2))
-    assert lines[1][P.FOLLOWING] in (None, "") and lines[0][P.FOLLOWING] == "CZ20261201"
+    assert removed.removed == 0 and removed.zeroed == 1 and removed.volume == pytest.approx(100)
+    assert any(r is out[1] for r in db.pos.rows) and out[1][P.HHV] == 0 and out[1][P.SN] == sn_before
+    assert sale[T.QUANTITY] == pytest.approx(300) and sale[T.CI] == ci_before
+    assert sale[T.VALUE] == pytest.approx(round(300 * sale[T.UNIT_PRICE], 2))
+    assert lines[1][P.FOLLOWING] == "CZ20261201" and lines[0][P.FOLLOWING] == "CZ20261201"
     index = transfer.TransferIndex(db)
     assert index.remaining(lines[1]) == pytest.approx(200) and index.remaining(lines[0]) == pytest.approx(500)
-    assert sale[T.SOURCE] == "B-001#1"          # line 1 of the source tranche still in the tranche
-    removed = transfer.remove_from_tranche(db, settings, sale, [out[0]])
-    assert removed.empty and removed.pos_numbers == ["CZ20261201"]
+    assert sale[T.SOURCE] == "B-001#1"
+    # all lines of the PoS: the PoS is deleted
+    removed = transfer.remove_from_tranche(db, settings, sale, [out[0], out[1]])
+    assert removed.empty and removed.pos_numbers == ["CZ20261201"] and removed.removed == 2
+    assert not lines[0][P.FOLLOWING] and not lines[1][P.FOLLOWING]
     assert not sale[T.SOURCE] and not incoming.tranche[T.DESTINATION]
     assert transfer.TransferIndex(db).remaining(lines[0]) == pytest.approx(800)
-    # purchase tranche: transferred lines cannot leave it
+    # purchase tranche: whole PoS only, and not when transferred
+    with pytest.raises(transfer.TransferError, match="cannot be split"):
+        transfer.remove_from_tranche(db, settings, incoming.tranche, [lines[1]])
     transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
                       selections=[transfer.Selection(lines[0], 10.0)], target_contract_number="S-001",
                       issue_date=datetime(2026, 12, 3), decide=lambda *_: True)
-    with pytest.raises(transfer.TransferError):
-        transfer.remove_from_tranche(db, settings, incoming.tranche, [lines[0]])
-    done = transfer.remove_from_tranche(db, settings, incoming.tranche, [lines[1]])
-    assert lines[1][P.TRANCHE] is None and done.removed == 1
+    with pytest.raises(transfer.TransferError, match="already transferred"):
+        transfer.remove_from_tranche(db, settings, incoming.tranche, [lines[0], lines[1]])
+
+
+def test_remove_whole_purchase_pos(db_path, settings):
+    db = Database(db_path).load()
+    incoming = transfer.incoming_tranches(db, datetime(2026, 11, 1), settings)[0]
+    done = transfer.remove_from_tranche(db, settings, incoming.tranche, list(incoming.lines))
+    assert done.removed == len(incoming.lines) and done.empty
+    assert all(r[P.TRANCHE] is None for r in incoming.lines)
 
 
 def test_rename_tranche_moves_pos_lines(db_path):
