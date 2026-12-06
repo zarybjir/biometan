@@ -13,6 +13,7 @@ from ..domain import register, transfer
 from ..util import clean_path
 from . import layout as window_layout
 from .dialogs import DiagnosticsDialog
+from .documents import open_path
 from .state import AppState
 from .widgets import button
 
@@ -111,12 +112,23 @@ class SettingsTab(QWidget):
         f.addRow("Backup folder:", self.backup)
         f.addRow("Backups to keep:", self.keep)
         f.addRow("Save method:", self.save_method)
+        self.change_log = QCheckBox("Record every saved change (time, user, action, old and new value)")
+        self.change_log_path = PathField("file", "CSV (*.csv);;All files (*)")
+        self.change_log_path.edit.setPlaceholderText("<database name>_changes.csv next to the database")
+        open_log = button("Open change log", tooltip="Open the change log (CSV, e.g. in Excel)")
+        open_log.clicked.connect(self.open_change_log)
         hint = QLabel("Without a backup folder, backups go to '_backup_pos_tool' next to the database. "
                       "Saving .xlsb needs Excel and xlwings; .xlsx/.xlsm is saved directly into the file "
                       "(fastest, Excel not needed).")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         f.addRow("", hint)
+        f.addRow("Change log:", self.change_log)
+        f.addRow("Change log file:", self.change_log_path)
+        log_row = QHBoxLayout()
+        log_row.addWidget(open_log)
+        log_row.addStretch(1)
+        f.addRow("", log_row)
 
         files = QGroupBox("Certificate files")
         ff = QFormLayout(files)
@@ -356,6 +368,8 @@ class SettingsTab(QWidget):
         self.import_code.setText(s.get("import_code_folder", ""))
         self.backup.setText(s["backup_dir"])
         self.keep.setValue(int(s.get("keep_backups", 20)))
+        self.change_log.setChecked(bool(s.get("change_log", True)))
+        self.change_log_path.setText(s.get("change_log_path", ""))
         self.save_method.setCurrentText(s.get("save_method", "auto"))
         cp = s["counterparty_list"]
         self.cp_path.setText(cp.get("path", ""))
@@ -445,6 +459,19 @@ class SettingsTab(QWidget):
             self.state.settings.save()
         self._show_layout_state()
 
+    def open_change_log(self) -> None:
+        path = self.state.change_log_path()
+        if path is None:
+            QMessageBox.information(self, "Change log", "The change log is off or no database is loaded.")
+            return
+        if not path.exists():
+            QMessageBox.information(self, "Change log", f"No change has been recorded yet.\n{path}")
+            return
+        try:
+            open_path(path)
+        except OSError as exc:
+            QMessageBox.warning(self, "Change log", str(exc))
+
     def run_diagnostics(self) -> None:
         DiagnosticsDialog(self.state.settings, self).exec()
 
@@ -471,6 +498,8 @@ class SettingsTab(QWidget):
         s["import_code_folder"] = clean_path(self.import_code.text())
         s["backup_dir"] = self.backup.text()
         s["keep_backups"] = self.keep.value()
+        s["change_log"] = self.change_log.isChecked()
+        s["change_log_path"] = clean_path(self.change_log_path.text())
         s["counterparty_list"] = {
             "path": self.cp_path.text(), "sheet": self.cp_sheet.text().strip(),
             "header_row": self.cp_header.value(),

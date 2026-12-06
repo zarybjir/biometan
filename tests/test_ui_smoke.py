@@ -554,3 +554,48 @@ def test_import_tab(window):
     assert tab.table.rowCount() == 0 and "Imported" in tab.messages.text()
     tab.add_files([str(example)])                       # second time: already in the database
     assert not tab.import_btn.isEnabled()
+
+
+def test_correction_shows_following_pos_month_close_and_change_log(window, monkeypatch):
+    from pos_tool import changelog
+    win, db, _ = window
+    export = win.export_tab
+    export.month.setDate(QDate(2026, 11, 1))
+    export.tree.setCurrentItem(export.tree.topLevelItem(0))
+    export.check_all(True)
+    export.issue_date.setDate(QDate(2026, 12, 3))
+    export.run_transfer()
+    infos = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: infos.append(a[2])))
+    certs = win.certificates_tab
+    row = next(r for r in certs.sheet.rows if r["PoS_Number"] == "LV-TEST-001" and r["Line"] == 1)
+    certs.open_editor(row, False)
+    certs.editor.set_value("Quantity HHV", str(row["Quantity HHV"] - 100))
+    certs.save_current()
+    assert infos and "CZ20261201" in infos[-1] and "100,000 MWh above the line" in infos[-1]
+    infos.clear()
+    certs.editor.set_value("Feedstock", "Other")
+    certs.save_current()
+    assert not infos                                   # nothing that matters for the following PoS
+    # month close
+    tab = win.month_close_tab
+    win.tabs.setCurrentWidget(tab)
+    tab.month.setDate(QDate(2026, 12, 1))
+    tab.run()
+    areas = {f.area for f in tab.findings}
+    assert {"Over-transferred", "Preliminary", "Invoice"} <= areas
+    assert tab.table.rowCount() == len(tab.findings)
+    tab.area.setCurrentIndex(tab.area.findData("Over-transferred"))
+    assert tab.table.rowCount() == 1 and tab.table.item(0, 2).text() == "LV-TEST-001 line 1"
+    opened = []
+    win.certificates_tab.show_record = opened.append
+    tab.table.cellDoubleClicked.emit(0, 0)
+    assert opened and opened[0] is not None and opened[0]["PoS_Number"] == "LV-TEST-001"
+    # change log next to the database: export, correction and the feedstock edit
+    log = changelog.read(changelog.default_path(db))
+    actions = {r[2] for r in log}
+    assert {"Export", "Edit PoS"} <= actions
+    assert any(r[2] == "Edit PoS" and r[5] == "Feedstock" and r[7] == "Other" for r in log)
+    assert win.state.change_log_path() == changelog.default_path(db)
+    win.state.settings["change_log"] = False
+    assert win.state.change_log_path() is None

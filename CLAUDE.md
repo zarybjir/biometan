@@ -41,9 +41,14 @@ Zadání a popis karet: `README.md`.
   `TableReader` (vzor), `register_function` + `records_to_pos` (napojení stávajícího kódu, záznamy
   = řádky PoS s vlastními názvy polí), `check`, `import_pos`. Čtečky: `pos_tool/readers/` a složka
   ze Settings `import_code_folder` mimo repozitář (načte `importer.load_readers`). Návod: `docs/IMPORT.md`.
+- `pos_tool/domain/checks.py` – `downstream` (odchozí PoS z opravených řádků, převod nad rámec řádku)
+  a `month_close` (otevřené body do měsíce: `Finding`, oblasti `AREAS`). Nic nemění.
+- `pos_tool/changelog.py` – historie změn (CSV): `collect` z `Sheet.row_changes` před zápisem,
+  `append` po úspěšném uložení (`Database.save(action=...)`, `Database.change_log`).
 - `pos_tool/certificate.py` – vyplnění šablony PoS přímo v XML (zip).
 - `pos_tool/ui/` – okno a karty, jedna karta = jeden modul (`tab_certificates.py`, `tab_tranches.py`,
-  `tab_contracts.py`, `tab_export.py`, `tab_settings.py`, `tabs_analytics.py`). `widgets.SheetTab` je
+  `tab_contracts.py`, `tab_export.py`, `tab_import.py`, `tab_month_close.py`, `tab_settings.py`,
+  `tabs_analytics.py`). `widgets.SheetTab` je
   společný základ karet listů (mazání: `marked_rows` → potvrzení → `remove` → `after_delete` → uložení);
   `tabs_analytics.AnalyticsTab` počítá jen viditelnou kartu.
 - `tests/fixtures.py` – smyšlená databáze se stejnou strukturou jako skutečný registr.
@@ -140,7 +145,13 @@ Zadání a popis karet: `README.md`.
   (Settings `contract_archive`, podsložky po letech). Otevření s výběrem: `ui/documents.open_document`.
   Číslo v názvu souboru: `archive.name_contains` (oddělovače se ignorují, číslo nesmí být částí delšího čísla).
 - Ruční úprava řádku PoS v Certificates (`TRANCHE_COLUMNS`) → dotaz Ano/Ne → `transfer.recalculate_tranche`
-  (jen tranše řádku, navázané tranše a odchozí PoS se nemění).
+  (jen tranše řádku, navázané tranše a odchozí PoS se nemění); po uložení (`SheetTab.after_save`)
+  informace o navazujících odchozích PoS (`checks.downstream`).
+- Historie změn: `AppState.save(parent, action)` – akce se jmenuje podle kroku („Export“, „Import“,
+  „Edit PoS“, „Delete Tranches“…). Log nejde zapsat → uložení platí, důvod v `Database.save_note`.
+  Výchozí cesta `changelog.default_path` (vedle databáze), Settings `change_log`, `change_log_path`.
+- Month close počítá jen na tlačítko a pak při změně dat, když je karta vidět; hledání dokladů
+  v archivu jen se zaškrtnutím (síťový disk).
 - Chybějící údaje se nehlásí chybou, ale dotazem (`domain/missing.py`, dialog `ui/dialogs.py`):
   doménové funkce dostanou `ask` a dotazy pokládají před jakoukoli změnou dat; zrušení = `Cancelled`.
   Zapamatované adresy protistran jsou v Settings `counterparty_info`.
@@ -187,6 +198,7 @@ Zadání a popis karet: `README.md`.
 
 - Import: hotový rámec a karta; šablony dodavatelů čte stávající kód kolegy, který se napojí ze složky
   `import_code_folder` (`docs/IMPORT.md`). Napojení zatím není hotové.
+- Zkušební provoz na reálné databázi podle `docs/ZKUSEBNI_PROVOZ.md` zatím neproběhl.
 - Formát counterparty listu není známý; mapování sloupců je v Settings.
 - Zápis do `.xlsb` přes xlwings ani SQL přes ACE OLEDB nejsou otestované na reálném Windows/Office.
 - XML zápis je otestovaný na souborech z openpyxl a na upraveném XML ve stylu Excelu, ne na

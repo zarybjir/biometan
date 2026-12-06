@@ -166,7 +166,7 @@ class ImportTab(QWidget):
         ok, result = attempt(self, self.state, "Import", lambda: importer.import_pos(
             self.state.db, self.state.settings, ready, contracts, create_tranches=tranches,
             ask=asker(self), decide=replace_decision(self)))
-        if not ok or not self.state.save(self):
+        if not ok or not self.state.save(self, "Import"):
             return
         done = {i.key() for i in ready}
         self.items = [i for i in self.items if i.key() not in done]

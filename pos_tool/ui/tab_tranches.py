@@ -280,7 +280,7 @@ class TranchesTab(SheetTab):
         if deleted:
             self.state.db.tranches.rows = [t for t in self.state.db.tranches.rows if t is not tranche]
             register.unlink_tranche(self.state.db, tranche)
-        if not self.state.save(self):
+        if not self.state.save(self, title):
             return
         if deleted:
             text.append("The tranche was deleted.")

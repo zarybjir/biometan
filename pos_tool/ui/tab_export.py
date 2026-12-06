@@ -521,7 +521,7 @@ class ExportTab(QWidget):
         for row in result.new_rows:
             by_number.setdefault(row[P.NUMBER], []).append(row)
         prepared = time.perf_counter()
-        if not self.state.save(self):
+        if not self.state.save(self, "Export"):
             return
         if transfer.apply_remembered(self.state.settings, result):    # values marked "Remember"
             self.state.settings.save()

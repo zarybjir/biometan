@@ -168,6 +168,20 @@ class Sheet:
                     plan.ops.append(CellOp(number, c, new[c]))
         return plan
 
+    def row_changes(self) -> tuple[list[dict], list[tuple[tuple, dict]], list[tuple]]:
+        """Rows since loading / the last save: (added rows, (old values, row) of changed rows,
+        old values of deleted rows). Values are tuples in the order of ``headers``."""
+        current = {id(row) for row in self.rows}
+        added, changed = [], []
+        for row in self.rows:
+            origin = self._origin.get(id(row))
+            if origin is None or origin[0] is not row:
+                added.append(row)
+            elif origin[2] != self.values(row):
+                changed.append((origin[2], row))
+        deleted = [values for key, (row, _, values) in self._origin.items() if key not in current]
+        return added, changed, deleted
+
     def saved(self, plan: SheetOps) -> None:
         """The plan is in the file now."""
         for number, values in plan.planned.items():

@@ -33,12 +33,21 @@ celé: s chybným vzorem čísla PoS se neuloží nic.
 | Certificates | List `PoS` 1:1 se zaškrtávacími poli, filtr, řazení, editace v panelu vpravo (Save / Refresh / Delete), vytvoření tranše z označených řádků (**Create tranche**), generování certifikátu, kontrola proti counterparty listu. |
 | Tranches | List `Tranches` 1:1, editace, přidání, filtr, přepočet ceny ze smlouvy, otevření faktury. |
 | Contracts | List `Contracts` 1:1, editace, přidání; vpravo seznam všech tranší smlouvy (skutečné i předběžné, dvojklik otevře tranši) a plán dodávek (měsíc, objem, CI) → předběžné tranše, tlačítko „Update plan“. |
+| Month close | Otevřené body do zvoleného měsíce dodávky (nebo jen za něj): nepřevedené objemy příchozích PoS, převedeno víc, než má řádek (např. po opravě), preliminary tranše minulých měsíců, tranše bez čísla faktury, objem tranše jiný než součet jejích řádků PoS, `Previous PoS` mimo registr, volitelně příchozí PoS bez dokladu v archivu. Filtr podle druhu, dvojklik otevře záznam. |
 | Overview | Objemy in/out, fakturace, počty PoS, tranší a smluv za rok nebo vlastní období; volitelně s předběžnými tranšemi. Tabulka po měsících a tabulka „By contract“: smlouvy v řádcích, měsíce ve sloupcích (podle měsíce dodávky tranše), přepínač In/Out/All a objem [MWh] / hodnota [EUR], součty (u All zvlášť in a out). |
 | Prediction | Dodávky a peníze in/out po měsících z tranší, celkem nebo po smlouvách. |
 | Settings | Kategorie vlevo: Database, Certificates, Own entities, Counterparty list, Prices and volumes (zaokrouhlení CI, slideru a ceny, koeficient HHV/LHV), Application (vzhled, rozvržení, diagnostika). |
 
 ## Pravidla
 
+- **Historie změn**: každé uložení zapíše změny do `<název databáze>_changes.csv` vedle databáze
+  (jiná cesta nebo vypnutí v Settings → Database). Jeden řádek = jedna změněná buňka (čas, uživatel,
+  akce, list, záznam, sloupec, stará a nová hodnota); přidaný nebo smazaný záznam má jeden řádek se
+  všemi hodnotami. Soubor se otevře tlačítkem „Open change log“ (Excel, oddělovač `;`).
+- **Oprava příchozího řádku** (Certificates): po změně objemu, CI nebo tranše aplikace nabídne přepočet
+  tranše a pak ukáže odchozí PoS, které z řádku vznikly, a objem převedený nad rámec řádku. Odchozí PoS
+  ani navazující tranše se nemění; seznam slouží k ruční opravě.
+- **Zkušební provoz**: kontrolní postup před ostrým nasazením je v `docs/ZKUSEBNI_PROVOZ.md`.
 - **Čísla** se v celé aplikaci zobrazují s mezerou mezi tisíci a desetinnou čárkou (`1 234,567`).
   Při zadávání lze použít čárku i tečku.
 

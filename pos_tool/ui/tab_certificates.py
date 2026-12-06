@@ -7,7 +7,7 @@ from PySide6.QtCore import QItemSelectionModel
 from PySide6.QtWidgets import QComboBox, QLabel, QMessageBox
 
 from .. import archive, certificate, schema
-from ..domain import missing, register, transfer
+from ..domain import checks, missing, register, transfer
 from ..domain.counterparties import check_pos_row
 from ..schema import P, T
 from ..util import fmt_month, fmt_number, norm_key, to_int, to_text
@@ -29,6 +29,7 @@ class CertificatesTab(SheetTab):
         self.direction.addItems(["All", "Incoming", "Outgoing"])
         self.direction.currentIndexChanged.connect(self._apply_direction)
         self.affected_tranches: list[tuple] = []    # (contract, tranche number) of the edited line
+        self.quantity_changed = False               # the saved edit changed quantity / CI / tranche
         self.generate_btn = button("Generate certificate", tooltip="Fill the PoS template for the checked PoS")
         self.check_btn = button("Check counterparties", tooltip="Compare checked lines with the counterparty list")
         self.folder_btn = button("Open output folder")
@@ -90,6 +91,8 @@ class CertificatesTab(SheetTab):
         """Remember the tranche(s) of the line when a value that matters for the tranche changes."""
         self.affected_tranches = []
         new = {**row, **values}
+        self.quantity_changed = not self.is_new and any(
+            c in values and values.get(c) != row.get(c) for c in self.TRANCHE_COLUMNS)
         if self.is_new or any(c in values and values.get(c) != row.get(c) for c in self.TRANCHE_COLUMNS):
             for line in ([] if self.is_new else [row]) + [new]:
                 key = (line.get(P.CONTRACT), to_int(line.get(P.TRANCHE)))
@@ -113,6 +116,16 @@ class CertificatesTab(SheetTab):
             return
         for tranche in tranches:
             transfer.recalculate_tranche(self.state.db, self.state.settings, tranche)
+
+    def after_save(self, row: dict) -> None:
+        """A corrected incoming line: show the outgoing PoS made from it (they are not changed)."""
+        if not self.quantity_changed or self.state.db is None:
+            return
+        self.quantity_changed = False
+        report = checks.downstream(self.state.db, self.state.settings, [row])
+        if not report.empty:
+            QMessageBox.information(self, "Following PoS", report.text() + "\n\nCheck whether they have to be "
+                                    "corrected and issued again.")
 
     def remove(self, rows: list[dict]) -> bool:
         """Lines in a tranche leave it through ``transfer.remove_from_tranche`` (volume back to the
@@ -176,7 +189,7 @@ class CertificatesTab(SheetTab):
                 self.state.discard()
                 return
             changed += missing.apply_line_answers(lines, result[0])
-        if changed and not self.state.save(self):
+        if changed and not self.state.save(self, "Missing information"):
             return
         created, messages = [], []
         for row in first_rows:
@@ -214,7 +227,7 @@ class CertificatesTab(SheetTab):
             return
         ok, result = attempt(self, self.state, "Create tranche", lambda: transfer.create_tranches_from_pos(
             db, self.state.settings, rows, decide=replace_decision(self)))
-        if not ok or not self.state.save(self):
+        if not ok or not self.state.save(self, "Create tranche"):
             return
         summary = []
         for g in result:

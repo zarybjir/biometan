@@ -507,13 +507,17 @@ class SheetTab(QWidget):
         row = self.current
         if not attempt(self, self.state, "Save failed", lambda: self.after_apply(row))[0]:
             return
-        self.is_new = False
-        if self.state.save(self):
+        added, self.is_new = self.is_new, False
+        if self.state.save(self, f"{'Add' if added else 'Edit'} {self.sheet_name}"):
             self.open_editor(row, False)
             self.select_row(row)
+            self.after_save(row)
 
     def after_apply(self, row: dict) -> None:
         """Hook: the edited row is in the sheet, the database is not saved yet."""
+
+    def after_save(self, row: dict) -> None:
+        """Hook: the edited row was saved."""
 
     def select_row(self, row: dict) -> bool:
         for r in range(self.model.rowCount()):
@@ -563,7 +567,7 @@ class SheetTab(QWidget):
         if self.current is not None and not any(r is self.current for r in self.sheet.rows):
             self.close_editor()
         self.after_delete(rows)
-        self.state.save(self)
+        self.state.save(self, f"Delete {self.sheet_name}")
 
     def remove(self, rows: list[dict]) -> bool:
         """Take the rows out of the sheet; False (after a message) when nothing may change."""

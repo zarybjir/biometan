@@ -24,6 +24,8 @@ DEFAULTS: dict = {
     "contract_archive": "",          # folder with the contracts: <year>/
     "import_code_folder": "",        # readers of incoming PoS kept outside the repository (docs/IMPORT.md)
     "backup_dir": "",
+    "change_log": True,              # every saved change into a CSV (changelog.py)
+    "change_log_path": "",           # empty = <database>_changes.csv next to the database
     "keep_backups": 20,
     "save_method": "auto",           # auto | xml | excel | sql | openpyxl
     "prewarm_excel": True,           # start the hidden Excel after start-up (Windows, .xlsb / PDF via Excel)

@@ -1144,3 +1144,71 @@ def test_records_to_pos_dataframe():
     items = importer.records_to_pos(frame, {"PoS": P.NUMBER})
     assert [i.label for i in items] == ["X-1 (batch 2)", "X-1"]
     assert items[0].lines == [{P.HHV: 10.0}, {P.HHV: 5.0, P.CI: -3.0}]
+
+
+def test_downstream_and_month_close(db, settings, parties):
+    from pos_tool.domain import checks
+    month = datetime(2026, 11, 1)
+    found = checks.month_close(db, settings, datetime(2026, 12, 1))
+    assert [(f.area, f.reference) for f in found] == [
+        ("Not transferred", "LV-TEST-001"), ("Preliminary", "S-001#1"), ("Preliminary", "S-001#2"),
+        ("Invoice", "B-001#1")]
+    assert [f.reference for f in checks.month_close(db, settings, month, since=month)] == \
+        ["LV-TEST-001", "S-001#1", "B-001#1"]
+    incoming = transfer.incoming_tranches(db, month, settings)[0]
+    lines = incoming.lines
+    transfer.transfer(db, settings, parties, source_tranche=incoming.tranche,
+                      selections=[transfer.Selection(lines[0], 500.0), transfer.Selection(lines[1], 200.0)],
+                      target_contract_number="S-001", issue_date=datetime(2026, 12, 3), decide=lambda *_: True)
+    # the supplier lowers line 1 to 400 MWh: the outgoing PoS has 100 MWh too much
+    lines[0][P.HHV], lines[0][P.LHV] = 400.0, None
+    report = checks.downstream(db, settings, [lines[0]])
+    assert [(f.pos, f.tranche, f.hhv) for f in report.followers] == [("CZ20261201", "S-001#1", pytest.approx(500))]
+    assert report.over == [("LV-TEST-001#1", pytest.approx(100))]
+    assert "CZ20261201" in report.text() and "100" in report.text()
+    assert checks.downstream(db, settings, [lines[2]] if len(lines) > 2 else []).empty
+    areas = {(f.area, f.reference) for f in checks.month_close(db, settings, datetime(2026, 12, 1))}
+    assert ("Over-transferred", "LV-TEST-001 line 1") in areas
+    assert ("Tranche volume", "B-001#1") in areas          # tranche 1000 MWh, its lines now 900
+    assert ("Preliminary", "S-001#1") not in areas         # replaced by the export
+    # an outgoing line pointing to a line that is not in the register
+    out_line = next(r for r in db.pos.rows if r[P.PREVIOUS] == "LV-TEST-001#2")
+    out_line[P.PREVIOUS] = "LV-TEST-999#1"
+    assert any(f.area == "Source" and "LV-TEST-999#1" in f.detail
+               for f in checks.month_close(db, settings, datetime(2026, 12, 1)))
+    # documents: only with an archive
+    seen = []
+    found = checks.month_close(db, settings, month, since=month, archive_root="X",
+                               find_documents=lambda root, ls: seen.append(ls) or [])
+    assert seen and any(f.area == "Document" for f in found)
+
+
+def test_change_log(db_path, tmp_path):
+    from pos_tool import changelog
+    db = Database(db_path).load()
+    db.change_log = tmp_path / "log" / "changes.csv"
+    tranche = db.tranches.rows[0]
+    tranche[T.INVOICE] = "FA-2026-001"
+    tranche[T.QUANTITY] = 1000.5
+    new = db.contracts.new_row()
+    new.update({C.NUMBER: "B-NEW", C.POSITION: "Buy"})
+    db.contracts.rows.append(new)
+    removed = db.pos.rows.pop()
+    db.save(method="openpyxl", action="Test change")
+    rows = changelog.read(db.change_log)
+    ref = f"{tranche[T.CONTRACT]}#{tranche[T.NUMBER]}"
+    assert [r[2:] for r in rows if r[3] == "Tranches"] == [
+        ["Test change", "Tranches", ref, T.QUANTITY, "1000", "1000,5"],
+        ["Test change", "Tranches", ref, T.INVOICE, "", "FA-2026-001"]]
+    added = [r for r in rows if r[5] == "(added)"]
+    assert added[0][3:5] == ["Contracts", "B-NEW"] and "Entity_Position=Buy" in added[0][7]
+    deleted = [r for r in rows if r[5] == "(deleted)"]
+    assert deleted[0][3] == "PoS" and deleted[0][4].startswith(removed[P.NUMBER])
+    assert all(r[0] and r[2] == "Test change" for r in rows)
+    # nothing changed: nothing logged; the next change is appended under the same header
+    db.save(method="openpyxl")
+    assert len(changelog.read(db.change_log)) == len(rows)
+    tranche[T.INVOICE] = None
+    db.save(method="openpyxl", action="Second")
+    assert changelog.read(db.change_log)[-1][2:] == ["Second", "Tranches", ref, T.INVOICE, "FA-2026-001", ""]
+    assert db.change_log.read_text(encoding="utf-8-sig").count("Time;User") == 1

@@ -15,7 +15,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from . import schema
+from . import changelog, schema
 from .ooxml import column_letter
 from .sheet import Sheet, cell_at, cell_key, header_key, recompute_values, rows_from_matrix
 from .util import clean_path
@@ -45,6 +45,7 @@ class Database:
         self.save_seconds = 0.0
         self.save_method = ""        # writer used by the last save
         self.save_note = ""          # e.g. why a fallback writer was used
+        self.change_log: Path | None = None  # CSV of saved changes (changelog.py); None = no log
         self._actual: dict[str, str] = {}   # schema sheet name -> name in the workbook
 
     # ------------------------------------------------------------------ load
@@ -146,7 +147,8 @@ class Database:
     def changed_sheets(self) -> list[str]:
         return [name for name, sheet in self.sheets.items() if self.snapshot.get(name) != sheet.fingerprint()]
 
-    def save(self, backup_dir: str | None = None, keep_backups: int = 20, method: str = "auto") -> None:
+    def save(self, backup_dir: str | None = None, keep_backups: int = 20, method: str = "auto",
+             action: str = "") -> None:
         if self.changed_on_disk():
             others = self.changed_by_others()
             if others:
@@ -157,9 +159,16 @@ class Database:
         for sheet in self.sheets.values():
             recompute_values(sheet)
         plans = {name: self.sheets[name].changes() for name in self.changed_sheets()}
+        log = changelog.collect({name: self.sheets[name] for name in plans}, action) \
+            if self.change_log is not None else []
         self.save_seconds, self.save_note = 0.0, ""
         if any(plan.ops for plan in plans.values()):
             self._write(plans, backup_dir, keep_backups, method)
+        if log:
+            try:
+                changelog.append(self.change_log, log)
+            except OSError as exc:
+                self.save_note = "; ".join(filter(None, [self.save_note, f"change log not written: {exc}"]))
         for name, plan in plans.items():
             self.sheets[name].saved(plan)
             self.snapshot[name] = self.sheets[name].fingerprint()

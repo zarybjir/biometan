@@ -19,6 +19,7 @@ from .tab_settings import SettingsTab
 from .tabs_analytics import OverviewTab, PredictionTab
 from .tab_certificates import CertificatesTab
 from .tab_contracts import ContractsTab
+from .tab_month_close import MonthCloseTab
 from .tab_tranches import TranchesTab
 from .theme import apply_theme
 from .widgets import NUMBER_LOCALE
@@ -99,15 +100,19 @@ class MainWindow(QMainWindow):
         self.certificates_tab = CertificatesTab(state)
         self.tranches_tab = TranchesTab(state)
         self.contracts_tab = ContractsTab(state)
+        self.month_close_tab = MonthCloseTab(state)
         self.overview_tab = OverviewTab(state)
         self.prediction_tab = PredictionTab(state)
         self.settings_tab = SettingsTab(state, on_theme=self.set_theme)
         self.tranches_tab.on_add_certificates = self.add_certificates
         self.tranches_tab.on_open_certificate = self.open_certificate
         self.contracts_tab.on_open_tranche = self.open_tranche
+        self.month_close_tab.on_open_certificate = self.open_certificate
+        self.month_close_tab.on_open_tranche = self.open_tranche
         for title, widget in (("Import", self.import_tab), ("Export", self.export_tab),
                               ("Certificates", self.certificates_tab), ("Tranches", self.tranches_tab),
-                              ("Contracts", self.contracts_tab), ("Overview", self.overview_tab),
+                              ("Contracts", self.contracts_tab), ("Month close", self.month_close_tab),
+                              ("Overview", self.overview_tab),
                               ("Prediction", self.prediction_tab), ("Settings", self.settings_tab)):
             self.tabs.addTab(widget, title)
         self.setCentralWidget(self.tabs)

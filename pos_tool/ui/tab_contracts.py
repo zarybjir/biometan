@@ -245,7 +245,7 @@ class ContractsTab(SheetTab):
         number = self.current.get(C.NUMBER)
         ok, _ = attempt(self, self.state, "Update plan", lambda: register.save_preliminary_plan(
             self.state.db, number, self.plan.rows(), register.Pricing.from_settings(self.state.settings)))
-        if ok and self.state.save(self):
+        if ok and self.state.save(self, "Update plan"):
             row = register.find_contract(self.state.db, number)
             if row is not None:                    # unsaved contract fields stay in the editor
                 self.current = row
