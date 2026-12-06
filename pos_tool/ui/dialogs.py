@@ -27,8 +27,7 @@ class MissingInfoDialog(QDialog):
         self.remember: dict[str, QCheckBox] = {}
 
         layout = QVBoxLayout(self)
-        intro = QLabel("Some information for the PoS is missing. Fill in what is known; "
-                       "fields left empty stay empty on the PoS.")
+        intro = QLabel("Fields left empty stay empty on the PoS.")
         intro.setWordWrap(True)
         layout.addWidget(intro)
 
@@ -108,8 +107,8 @@ def replace_decision(parent):
             f"Preliminary tranche {to_int(preliminary.get(T.NUMBER))} of contract "
             f"{to_text(preliminary.get(T.CONTRACT))} has {fmt_number(preliminary.get(T.QUANTITY))} MWh, "
             f"the new tranche has {fmt_number(volume)} MWh.\n\n"
-            "Yes: replace the preliminary tranche.\n"
-            "No: keep it and insert the new tranche before it (preliminary tranches are renumbered).",
+            "Yes: replace it.\n"
+            "No: keep it and insert the new tranche before it.",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
         return answer == QMessageBox.Yes
     return decide
@@ -134,8 +133,7 @@ class DiagnosticsDialog(QDialog):
         self.resize(820, 520)
         self.settings = settings
         layout = QVBoxLayout(self)
-        intro = QLabel("Tests the saving methods, the certificate and PDF on a temporary copy of the database. "
-                       "The database itself is not changed. This takes up to a minute.")
+        intro = QLabel("Tests saving, certificate and PDF on a copy of the database. Takes up to a minute.")
         intro.setWordWrap(True)
         layout.addWidget(intro)
         self.text = QPlainTextEdit()

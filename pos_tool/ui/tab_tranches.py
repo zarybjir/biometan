@@ -20,8 +20,7 @@ from .widgets import SheetTab, attempt, button
 
 class TranchesTab(SheetTab):
     sheet_name = schema.TRANCHES
-    QUANTITY_TIP = ("Change HHV of the selected lines: return part of the volume to the source tranche "
-                    "or take more from it")
+    QUANTITY_TIP = "Change HHV of the selected lines"
 
     def after_delete(self, rows: list[dict]) -> None:
         for tranche in rows:
@@ -76,8 +75,7 @@ class TranchesTab(SheetTab):
         self.show_preliminary.setChecked(True)
         self.show_preliminary.toggled.connect(self._apply_preliminary)
         self.price_btn = button("Recalculate price", tooltip="Unit price from the contract and CI")
-        self.invoice_btn = button("Open invoice", tooltip="Open the invoice of the selected tranche (Invoice number "
-                                                          "in the file name) from the certificate folder (Settings)")
+        self.invoice_btn = button("Open invoice", tooltip="Open the invoice from the archive")
         self.toolbar.insertWidget(3, self.price_btn)
         self.toolbar.insertWidget(4, self.invoice_btn)
         self.toolbar.insertWidget(5, self.show_preliminary)
@@ -248,13 +246,10 @@ class TranchesTab(SheetTab):
         outgoing = register.direction(contract) == "out"
         volume = sum(transfer.line_hhv(r, self.state.settings.default("hhv_lhv_coefficient")) for r in lines)
         numbers = ", ".join(dict.fromkeys(transfer.pos_label(r) for r in lines))
-        what = ("A PoS is not split: a PoS with all lines selected is deleted, lines of a PoS with other "
-                "lines with quantity left stay with zero quantity (Sn and CI unchanged). The volume returns to the "
-                "source tranches." if outgoing else
-                "Whole PoS only. The lines are removed from this tranche (they stay in the PoS sheet).")
+        what = "\n\nThe volume returns to the source tranche." if outgoing else ""
         if QMessageBox.question(self, "Remove certificates",
                                 f"Remove {len(lines)} line(s) of PoS {numbers} ({fmt_number(volume)} MWh) "
-                                f"from tranche {register.tranche_ref(self.current)}?\n\n{what}") != QMessageBox.Yes:
+                                f"from tranche {register.tranche_ref(self.current)}?{what}") != QMessageBox.Yes:
             return
         tranche = self.current
         ok, result = attempt(self, self.state, "Remove certificates", lambda: transfer.remove_from_tranche(
@@ -269,8 +264,7 @@ class TranchesTab(SheetTab):
         if result.source_tranches:
             text.append("Volume returned to: " + ", ".join(result.source_tranches))
         if result.pos_numbers:
-            text.append("PoS no longer in the register: " + ", ".join(result.pos_numbers)
-                        + ". Generated certificate files are not deleted.")
+            text.append("PoS deleted: " + ", ".join(result.pos_numbers))
         self._finish("Remove certificates", tranche, result.empty, text)
 
     def _finish(self, title: str, tranche: dict, empty: bool, text: list[str]) -> None:
@@ -333,8 +327,7 @@ class TranchesTab(SheetTab):
                     answer = QMessageBox.question(
                         self, "Tranche changed",
                         f"{len(lines)} PoS line(s) belong to {to_text(old_c)} / {to_int(old_n)}. "
-                        f"Move them to {to_text(new_c)} / {to_int(new_n)} too?\n\n"
-                        "No: the lines stay with the old contract and tranche number.",
+                        f"Move them to {to_text(new_c)} / {to_int(new_n)} too?",
                         QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel)
                     if answer == QMessageBox.Cancel:
                         return False
@@ -363,8 +356,7 @@ class QuantityDialog(QDialog):
         self.lines = lines
         self.spins: list[QDoubleSpinBox] = []
         layout = QVBoxLayout(self)
-        note = QLabel("Sn, emissions and CI of the PoS stay. 0 keeps the line in the PoS with zero quantity; "
-                      "a PoS with no quantity left is removed.")
+        note = QLabel("0 keeps the line with zero quantity.")
         note.setWordWrap(True)
         note.setObjectName("muted")
         layout.addWidget(note)

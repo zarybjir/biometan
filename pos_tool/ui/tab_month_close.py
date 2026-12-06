@@ -33,14 +33,11 @@ class MonthCloseTab(QWidget):
         self.month = month_edit(add_months(datetime(today.year, today.month, 1), -1))
         bar.addWidget(self.month)
         self.only_month = QCheckBox("Only this month")
-        self.only_month.setToolTip("Without it, all months up to the selected one are checked "
-                                   "(older open points included)")
+        self.only_month.setToolTip("Otherwise all months up to the selected one")
         self.documents = QCheckBox("Look for PoS documents in the archive")
-        self.documents.setToolTip("Incoming PoS without a document in the certificate archive (Settings). "
-                                  "Can take a while on a network drive.")
+        self.documents.setToolTip("Slow on a network drive")
         self.area = QComboBox()
-        self.area.setToolTip("Show one kind of open point")
-        self.run_btn = button("Check", variant="primary", tooltip="Find the open points")
+        self.run_btn = button("Check", variant="primary")
         for widget in (self.only_month, self.documents):
             bar.addWidget(widget)
         bar.addStretch(1)
@@ -48,14 +45,6 @@ class MonthCloseTab(QWidget):
         bar.addWidget(self.area)
         bar.addWidget(self.run_btn)
         layout.addLayout(bar)
-        note = QLabel(
-            "Not transferred: incoming PoS with volume left. Over-transferred: more volume issued than the "
-            "incoming line has (e.g. after a correction). Preliminary: planned tranche of a past month not "
-            "replaced by a delivery. Invoice: real tranche without an invoice number. Tranche volume: tranche "
-            "quantity differs from its PoS lines. Source: Previous PoS not found. Double-click opens the record.")
-        note.setObjectName("muted")
-        note.setWordWrap(True)
-        layout.addWidget(note)
         self.table = QTableWidget(0, len(COLUMNS))
         self.table.setHorizontalHeaderLabels(COLUMNS)
         self.table.verticalHeader().setVisible(False)
@@ -64,6 +53,7 @@ class MonthCloseTab(QWidget):
         style_table(self.table)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setToolTip("Double-click opens the record")
         layout.addWidget(self.table, 1)
         self.summary = QLabel()
         self.summary.setObjectName("muted")

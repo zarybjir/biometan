@@ -76,14 +76,12 @@ class SettingsTab(QWidget):
         self.template = PathField("file", "Excel (*.xlsx)")
         self.output = PathField("dir")
         self.archive = PathField("dir")
-        self.archive.setToolTip("Folder with the PoS documents and invoices. Searched in <year>/<month> and "
-                                "<month> subfolders by the PoS or invoice number in the file name.")
+        self.archive.setToolTip("PoS documents and invoices in <year>/<month> folders; "
+                                "the file name contains the PoS or invoice number")
         self.contract_archive = PathField("dir")
-        self.contract_archive.setToolTip("Folder with the contracts. Searched in <year> subfolders by the "
-                                         "contract number (ours or the counterparty's) in the file name.")
+        self.contract_archive.setToolTip("Contracts in <year> folders; the file name contains the contract number")
         self.import_code = PathField("dir")
-        self.import_code.setToolTip("Folder with the code reading incoming PoS documents (Python modules "
-                                    "that register readers). Loaded by the Import tab; see docs/IMPORT.md.")
+        self.import_code.setToolTip("Code reading supplier documents (docs/IMPORT.md)")
         self.backup = PathField("dir")
         self.keep = QSpinBox()
         self.keep.setRange(0, 1000)
@@ -91,11 +89,8 @@ class SettingsTab(QWidget):
         self.save_method = QComboBox()
         self.save_method.addItems(["auto", "xml", "sql", "excel", "openpyxl"])
         self.save_method.setToolTip(
-            "auto: .xlsx/.xlsm directly in the file XML (Excel through Excel when the file is open there);\n"
-            "      .xlsb through Excel (changed rows, hidden Excel kept running), SQL if Excel is not available.\n"
-            "xml: changed rows straight into the .xlsx/.xlsm file, no Excel needed.\n"
-            "sql: ACE OLEDB provider (part of Office).\nexcel: through Excel (xlwings).\n"
-            "openpyxl: rewrites the whole file, .xlsx only.")
+            "auto: recommended\nxml: .xlsx/.xlsm without Excel\nexcel: through Excel\n"
+            "sql: Access Database Engine\nopenpyxl: rewrites the whole file (.xlsx)")
         f.addRow("Database (Biomethane Register):", self.database)
         self.db_status = QLabel()
         self.db_status.setWordWrap(True)
@@ -112,14 +107,12 @@ class SettingsTab(QWidget):
         f.addRow("Backup folder:", self.backup)
         f.addRow("Backups to keep:", self.keep)
         f.addRow("Save method:", self.save_method)
-        self.change_log = QCheckBox("Record every saved change (time, user, action, old and new value)")
+        self.change_log = QCheckBox("Record saved changes")
         self.change_log_path = PathField("file", "CSV (*.csv);;All files (*)")
         self.change_log_path.edit.setPlaceholderText("<database name>_changes.csv next to the database")
-        open_log = button("Open change log", tooltip="Open the change log (CSV, e.g. in Excel)")
+        open_log = button("Open change log")
         open_log.clicked.connect(self.open_change_log)
-        hint = QLabel("Without a backup folder, backups go to '_backup_pos_tool' next to the database. "
-                      "Saving .xlsb needs Excel and xlwings; .xlsx/.xlsm is saved directly into the file "
-                      "(fastest, Excel not needed).")
+        hint = QLabel("Without a backup folder, backups go to '_backup_pos_tool' next to the database.")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         f.addRow("", hint)
@@ -165,9 +158,7 @@ class SettingsTab(QWidget):
         self.default_entity = QComboBox()
         self.default_entity.setEditable(True)
         e.addRow("Entity for contracts without Entity:", self.default_entity)
-        note = QLabel("The code is compared with Contracts.Entity ignoring case, spaces and punctuation; "
-                      "the name is accepted as well. Pattern fields: {yyyy}, {yy}, {mm} from the date of "
-                      "issuance, {seq} = next free number.")
+        note = QLabel("Pattern: {yyyy}, {yy}, {mm} from the date of issuance, {seq} = next free number.")
         note.setObjectName("muted")
         note.setWordWrap(True)
         e.addRow("", note)
@@ -227,8 +218,8 @@ class SettingsTab(QWidget):
         v.addRow("HHV/LHV coefficient:", self.coefficient)
         v.addRow("Preliminary tranche volume tolerance [MWh]:", self.tolerance)
         v.addRow("Preliminary tranche volume tolerance [%]:", self.tolerance_pct)
-        tolerance_note = QLabel("A real tranche replaces the first preliminary tranche without asking when the "
-                                "volumes differ by up to the larger of the two tolerances (0 = not used).")
+        tolerance_note = QLabel("Within the tolerance a preliminary tranche is replaced without asking. "
+                                "The larger tolerance applies, 0 = off.")
         tolerance_note.setWordWrap(True)
         tolerance_note.setObjectName("muted")
         v.addRow("", tolerance_note)
@@ -252,15 +243,12 @@ class SettingsTab(QWidget):
         self.settings_file = QLabel()
         self.settings_file.setObjectName("muted")
         g.addRow("Settings file:", self.settings_file)
-        diag = button("Run diagnostics", tooltip="Tests saving, certificate and PDF on a temporary copy "
-                                                 "of the database and shows a report with times")
+        diag = button("Run diagnostics", tooltip="Test saving, certificate and PDF on a copy of the database")
         diag.clicked.connect(self.run_diagnostics)
         g.addRow("Self-test:", diag)
         layout_row = QHBoxLayout()
-        save_layout = button("Save layout", tooltip="Remember window size, panel widths, column widths "
-                                                    "and filters; used at the next start")
-        reset_layout = button("Reset layout", tooltip="Default panel widths, no filters; "
-                                                      "the saved layout is removed")
+        save_layout = button("Save layout", tooltip="Window, panels, columns and filters")
+        reset_layout = button("Reset layout")
         save_layout.clicked.connect(self.save_layout)
         reset_layout.clicked.connect(self.reset_layout)
         layout_row.addWidget(save_layout)
@@ -450,7 +438,7 @@ class SettingsTab(QWidget):
         self.state.settings["layout"] = window_layout.capture(self.window())
         self.state.settings.save()
         self._show_layout_state()
-        QMessageBox.information(self, "Layout", "Layout and filters saved. They are used at the next start.")
+        QMessageBox.information(self, "Layout", "Layout saved.")
 
     def reset_layout(self) -> None:
         window_layout.reset(self.window())

@@ -102,15 +102,13 @@ class PlanPanel(QGroupBox):
         self.add_btn = button("Add row")
         self.delete_btn = button("Delete row", variant="danger")
         self.update_btn = button("Update plan", variant="primary")
-        self.update_btn.setToolTip("Save the plan into 'Tranches' now (the contract fields are not saved).")
+        self.update_btn.setToolTip("Save the plan only")
         buttons.addWidget(self.add_btn)
         buttons.addWidget(self.delete_btn)
         buttons.addStretch(1)
         buttons.addWidget(self.update_btn)
         layout.addLayout(buttons)
-        note = QLabel("Preliminary tranches, numbered after the last real tranche. A delivered tranche replaces "
-                      "the first preliminary tranche, so the plan shows the months still to be delivered. "
-                      "Saved with the contract or with 'Update plan'.")
+        note = QLabel("Months still to be delivered.")
         note.setWordWrap(True)
         note.setObjectName("muted")
         layout.addWidget(note)
@@ -187,8 +185,7 @@ class ContractsTab(SheetTab):
 
     def __init__(self, state, parent=None):
         super().__init__(state, parent)
-        self.document_btn = button("Open contract", tooltip="Open the contract document of the selected contract "
-                                                            "from the contract folder (Settings)")
+        self.document_btn = button("Open contract", tooltip="Open the contract document from the archive")
         self.document_btn.clicked.connect(self.open_document)
         self.toolbar.insertWidget(3, self.document_btn)
         self.tranche_list = TranchesPanel()

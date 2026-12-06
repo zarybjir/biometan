@@ -31,12 +31,11 @@ class ImportTab(QWidget):
         self.setAcceptDrops(True)
         layout = QVBoxLayout(self)
         bar = QHBoxLayout()
-        self.add_btn = button("Add documents...", tooltip="Read incoming PoS documents (files can also be dropped here)")
+        self.add_btn = button("Add documents...", tooltip="Files can also be dropped here")
         self.clear_btn = button("Clear list", variant="ghost")
         self.tranches_box = QCheckBox("Create tranches")
         self.tranches_box.setChecked(True)
-        self.tranches_box.setToolTip("One real tranche per purchase contract and delivery month; the first "
-                                     "preliminary tranche is replaced as in the export.")
+        self.tranches_box.setToolTip("One tranche per contract and delivery month")
         self.import_btn = button("Import", variant="primary", tooltip="Add the PoS marked 'Ready' to the database")
         for widget in (self.add_btn, self.clear_btn):
             bar.addWidget(widget)
@@ -74,8 +73,7 @@ class ImportTab(QWidget):
         reading, already loaded modules stay)."""
         errors = importer.load_readers(self.state.settings.get("import_code_folder") or None)
         readers = ", ".join(r.name for r in importer.READERS) or "none"
-        self.note.setText(f"Readers: {readers}. A PoS already in the database (PoS_Number + Batch) "
-                          "is not imported again.")
+        self.note.setText(f"Readers: {readers}")
         return errors
 
     def choose_files(self) -> None:

@@ -33,11 +33,9 @@ class CertificatesTab(SheetTab):
         self.generate_btn = button("Generate certificate", tooltip="Fill the PoS template for the checked PoS")
         self.check_btn = button("Check counterparties", tooltip="Compare checked lines with the counterparty list")
         self.folder_btn = button("Open output folder")
-        self.document_btn = button("Open certificate", tooltip="Open the document of the selected PoS "
-                                                              "from the certificate folder (Settings)")
+        self.document_btn = button("Open certificate", tooltip="Open the PoS document from the archive")
         self.document_btn.clicked.connect(self.open_document)
-        self.tranche_btn = button("Create tranche", tooltip="Create a tranche from the checked PoS lines "
-                                                             "(one per contract and delivery month, oldest month first)")
+        self.tranche_btn = button("Create tranche", tooltip="One tranche per contract and delivery month")
         self.toolbar.insertWidget(3, self.tranche_btn)
         self.toolbar.insertWidget(4, self.generate_btn)
         self.toolbar.insertWidget(5, self.check_btn)
@@ -109,8 +107,7 @@ class CertificatesTab(SheetTab):
         refs = ", ".join(register.tranche_ref(t) for t in tranches)
         answer = QMessageBox.question(
             self, "Recalculate tranche",
-            f"The PoS line belongs to tranche {refs}.\n\nRecalculate its quantity, CI, price and value from its "
-            "PoS lines?\nLinked tranches (Source / Destination) are not changed.",
+            f"Recalculate tranche {refs} from its PoS lines?",
             QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
         if answer != QMessageBox.Yes:
             return
@@ -124,8 +121,7 @@ class CertificatesTab(SheetTab):
         self.quantity_changed = False
         report = checks.downstream(self.state.db, self.state.settings, [row])
         if not report.empty:
-            QMessageBox.information(self, "Following PoS", report.text() + "\n\nCheck whether they have to be "
-                                    "corrected and issued again.")
+            QMessageBox.information(self, "Following PoS", report.text())
 
     def remove(self, rows: list[dict]) -> bool:
         """Lines in a tranche leave it through ``transfer.remove_from_tranche`` (volume back to the
@@ -142,8 +138,7 @@ class CertificatesTab(SheetTab):
                 result = transfer.remove_from_tranche(db, self.state.settings, tranche, lines)
                 if result.zeroed:
                     QMessageBox.information(
-                        self, "Delete", f"{result.zeroed} line(s) of a multi-line PoS stay with zero quantity "
-                                        "(a PoS is not split).")
+                        self, "Delete", f"{result.zeroed} line(s) kept with zero quantity.")
         except Exception as exc:
             QMessageBox.warning(self, "Delete", str(exc))
             return False
@@ -221,8 +216,7 @@ class CertificatesTab(SheetTab):
         assigned = [r for r in rows if to_int(r.get(P.TRANCHE))]
         text = "Create the following tranche(s)?\n\n" + "\n".join(lines)
         if assigned:
-            text += (f"\n\n{len(assigned)} line(s) already have a tranche number; it will be replaced "
-                     "by the new tranche. The old tranche is not changed.")
+            text += f"\n\n{len(assigned)} line(s) move from their current tranche (its volume stays)."
         if QMessageBox.question(self, "Create tranche", text) != QMessageBox.Yes:
             return
         ok, result = attempt(self, self.state, "Create tranche", lambda: transfer.create_tranches_from_pos(

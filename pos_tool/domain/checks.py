@@ -15,7 +15,7 @@ from typing import Callable
 from ..config import Settings
 from ..schema import P, T
 from ..store import Database
-from ..util import fmt_month, fmt_number, is_blank, month_start, norm_key, split_refs, to_float, to_text
+from ..util import fmt_number, is_blank, month_start, norm_key, split_refs, to_float, to_text
 from . import register, transfer
 from .transfer import ROUNDING, TransferIndex, by_pos, line_hhv, pos_label
 
@@ -43,12 +43,11 @@ class Downstream:
         """Message for the user."""
         out = []
         if self.followers:
-            out.append("Outgoing PoS made from the changed line(s); they were not changed:")
-            out += [f"  {f.pos}  (tranche {f.tranche or '-'}, {fmt_number(f.hhv)} MWh from these lines)"
-                    for f in self.followers]
+            out.append("Outgoing PoS from this line:")
+            out += [f"  {f.pos}, tranche {f.tranche or '-'}, {fmt_number(f.hhv)} MWh" for f in self.followers]
         if self.over:
-            out.append("More volume was transferred than the line now has:")
-            out += [f"  {ref}: {fmt_number(mwh)} MWh above the line" for ref, mwh in self.over]
+            out.append("")
+            out += [f"{ref}: {fmt_number(mwh)} MWh more transferred than the line has" for ref, mwh in self.over]
         return "\n".join(out)
 
 
@@ -130,14 +129,14 @@ def month_close(db: Database, settings: Settings, until: datetime, *, since: dat
         if rest > ROUNDING:
             total = sum(line_hhv(r, coefficient) for r in lines)
             out.append(Finding("Not transferred", month, label,
-                               f"{fmt_number(rest)} of {fmt_number(total)} MWh not transferred "
-                               f"(contract {to_text(lines[0].get(P.CONTRACT)) or '-'})", lines[0]))
+                               f"{fmt_number(rest)} of {fmt_number(total)} MWh left, "
+                               f"contract {to_text(lines[0].get(P.CONTRACT)) or '-'}", lines[0]))
         for line in lines:
             over = index.transferred(line) - line_hhv(line, coefficient)
             if over > ROUNDING:
                 out.append(Finding("Over-transferred", month, f"{label} line {line.get(P.LINE) or 1}",
-                                   f"{fmt_number(over)} MWh more transferred than the line has "
-                                   f"({fmt_number(line_hhv(line, coefficient))} MWh)", line))
+                                   f"{fmt_number(over)} MWh above the line volume "
+                                   f"{fmt_number(line_hhv(line, coefficient))} MWh", line))
         if archive_root and find_documents is not None:
             try:
                 found = find_documents(archive_root, lines)
@@ -146,7 +145,7 @@ def month_close(db: Database, settings: Settings, until: datetime, *, since: dat
                 archive_root = None
             else:
                 if not found:
-                    out.append(Finding("Document", month, label, "No document with the PoS number in the archive",
+                    out.append(Finding("Document", month, label, "No document in the archive",
                                        lines[0]))
     outgoing = [r for r in db.pos.rows if direction(r.get(P.CONTRACT)) == "out"]
     for line in outgoing:
@@ -156,7 +155,7 @@ def month_close(db: Database, settings: Settings, until: datetime, *, since: dat
         for ref in split_refs(line.get(P.PREVIOUS)):
             if "#" in ref and norm_key(ref) not in index.by_ref:
                 out.append(Finding("Source", month, f"{pos_label(line)} line {line.get(P.LINE) or 1}",
-                                   f"Previous PoS {ref} is not in the register", line))
+                                   f"Previous PoS {ref} not found", line))
     for tranche in db.tranches.rows:
         month = register.tranche_month(tranche)
         if not _in_scope(month, until, since):
@@ -164,13 +163,13 @@ def month_close(db: Database, settings: Settings, until: datetime, *, since: dat
         ref = register.tranche_ref(tranche)
         if register.is_preliminary(tranche):
             out.append(Finding("Preliminary", month, ref,
-                               f"Preliminary tranche of {fmt_month(month) or 'no month'} not replaced by a delivery "
-                               f"({fmt_number(tranche.get(T.QUANTITY))} MWh planned)", tranche, "tranche"))
+                               f"{fmt_number(tranche.get(T.QUANTITY))} MWh planned, no delivery",
+                               tranche, "tranche"))
             continue
         quantity = to_float(tranche.get(T.QUANTITY)) or 0.0
         if quantity > ROUNDING and is_blank(tranche.get(T.INVOICE)):
-            out.append(Finding("Invoice", month, ref, f"No invoice number ({fmt_number(quantity)} MWh, "
-                               f"{fmt_number(tranche.get(T.VALUE), 2) or '-'} EUR)", tranche, "tranche"))
+            out.append(Finding("Invoice", month, ref, f"No invoice number, {fmt_number(quantity)} MWh, "
+                               f"{fmt_number(tranche.get(T.VALUE), 2) or '-'} EUR", tranche, "tranche"))
         lines = register.pos_lines_of_tranche(db, tranche.get(T.CONTRACT), tranche.get(T.NUMBER))
         if lines:
             total = sum(line_hhv(r, coefficient) for r in lines)

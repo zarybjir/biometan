@@ -1,7 +1,6 @@
 """Export: transfer certificates of incoming tranches to an outgoing contract."""
 from __future__ import annotations
 
-import time
 
 from PySide6.QtCore import QDate, Qt, QTimer
 from PySide6.QtWidgets import (
@@ -65,7 +64,7 @@ class ExportTab(QWidget):
         style_table(self.tree)
         self.tree.setRootIsDecorated(True)      # a tranche expands to its PoS
         self.tree.setIndentation(14)
-        self.tree.setToolTip("Expand a tranche to see its PoS; select a PoS to show only its lines.")
+        self.tree.setToolTip("Select a PoS to show only its lines.")
         self.tree.header().setSectionResizeMode(QHeaderView.Interactive)
         self.tree.itemSelectionChanged.connect(self.on_tranche_selected)
         self.tree.itemExpanded.connect(lambda *_: self._fit_tree())
@@ -85,8 +84,7 @@ class ExportTab(QWidget):
         self.lines.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.lines.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.lines.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.lines.setToolTip("Mark rows (drag, Shift or Ctrl) and click a checkbox or press Space "
-                              "to check or uncheck all marked rows.")
+        self.lines.setToolTip("Space checks or unchecks the selected rows.")
         style_table(self.lines)
         self.lines.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
         self.lines.horizontalHeader().setStretchLastSection(True)
@@ -101,8 +99,7 @@ class ExportTab(QWidget):
         sums = QHBoxLayout()
         self.all_btn = button("Select all")
         self.none_btn = button("Uncheck all")
-        self.marked_btn = button("Check marked", tooltip="Check all marked (selected) rows. "
-                                 "Mark rows by dragging or with Shift / Ctrl + click.")
+        self.marked_btn = button("Check marked", tooltip="Check the selected rows")
         self.unmarked_btn = button("Uncheck marked", variant="ghost")
         self.marked_btn.clicked.connect(lambda: self.check_marked(True))
         self.unmarked_btn.clicked.connect(lambda: self.check_marked(False))
@@ -134,8 +131,7 @@ class ExportTab(QWidget):
         self.target_info.setObjectName("muted")
         self.target_info.setWordWrap(True)
         self.target_tranche = QComboBox()
-        self.target_tranche.setToolTip("New tranche, or add the certificates to an existing tranche "
-                                       "of the contract (volume, CI and price are updated).")
+        self.target_tranche.setToolTip("New tranche or an existing tranche of the contract")
         self.issue_date = date_edit()
         self.generate_box = QCheckBox("Generate certificate files")
         self.generate_box.setChecked(True)
@@ -507,7 +503,6 @@ class ExportTab(QWidget):
             f"Transfer {fmt_number(volume)} MWh ({len(selected)} lines) to contract {target}{into}?")
         if answer != QMessageBox.Yes:
             return
-        started = time.perf_counter()
         ok, result = attempt(self, self.state, "Transfer", lambda: transfer.transfer(
             self.state.db, self.state.settings, self.state.parties,
             source_tranche=self.current.tranche, selections=selected, target_contract_number=target,
@@ -520,13 +515,11 @@ class ExportTab(QWidget):
         by_number = {}
         for row in result.new_rows:
             by_number.setdefault(row[P.NUMBER], []).append(row)
-        prepared = time.perf_counter()
         if not self.state.save(self, "Export"):
             return
         if transfer.apply_remembered(self.state.settings, result):    # values marked "Remember"
             self.state.settings.save()
             self.state.settings_changed.emit()
-        saved = time.perf_counter()
         lines = [f"PoS issued: {', '.join(result.pos_numbers)}",
                  f"Tranche {to_int(result.tranche.get(T.NUMBER))} of contract {target} ({result.tranche_action})."]
         notes = list(result.warnings)
@@ -539,18 +532,9 @@ class ExportTab(QWidget):
                     notes += [f"{number}: {w}" for w in warnings]
                 except Exception as exc:
                     notes.append(f"{number}: certificate not created: {exc}")
-        done = time.perf_counter()
-        db = self.state.db
-        method = f", {db.save_method}" if db is not None and db.save_method else ""
-        lines += ["", f"Time: preparation {fmt_number(prepared - started, 1)} s (includes your answers), "
-                      f"saving {fmt_number(saved - prepared, 1)} s{method}, "
-                      f"certificates {fmt_number(done - saved, 1)} s"]
         if pdf_jobs:
-            lines.append(f"PDF ({len(pdf_jobs)}) is being created in the background; "
-                         "the status bar shows when it is ready.")
+            lines.append("PDF is being created (status bar).")
             self.watch_pdf(pdf_jobs)
-        if db is not None and db.save_note:
-            notes.append(f"Saving: {db.save_note}")
         if notes:
             lines += ["", "Notes:"] + notes
         QMessageBox.information(self, "Transfer finished", "\n".join(lines))

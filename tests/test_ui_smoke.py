@@ -572,7 +572,7 @@ def test_correction_shows_following_pos_month_close_and_change_log(window, monke
     certs.open_editor(row, False)
     certs.editor.set_value("Quantity HHV", str(row["Quantity HHV"] - 100))
     certs.save_current()
-    assert infos and "CZ20261201" in infos[-1] and "100,000 MWh above the line" in infos[-1]
+    assert infos and "CZ20261201" in infos[-1] and "100,000 MWh more transferred" in infos[-1]
     infos.clear()
     certs.editor.set_value("Feedstock", "Other")
     certs.save_current()

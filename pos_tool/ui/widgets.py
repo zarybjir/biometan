@@ -267,8 +267,7 @@ class SheetTab(QWidget):
             self.toolbar.addWidget(widget)
         self.toolbar.addStretch(1)
         if self.checkable:
-            self.check_marked_btn = button("Check marked", tooltip="Check all marked (selected) rows. "
-                                           "Mark rows by dragging or with Shift / Ctrl + click.")
+            self.check_marked_btn = button("Check marked", tooltip="Check the selected rows")
             self.uncheck_marked_btn = button("Uncheck marked", variant="ghost")
             self.check_marked_btn.clicked.connect(lambda: self.check_marked(True))
             self.uncheck_marked_btn.clicked.connect(lambda: self.check_marked(False))
